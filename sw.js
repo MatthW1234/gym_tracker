@@ -1,6 +1,6 @@
-const CACHE = "iron-log-v2";
+const CACHE = "iron-log-v3";
 const ASSETS = [
-  "./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png",
+  "./", "./index.html", "./planner.js", "./manifest.json", "./icon-192.png", "./icon-512.png",
   "./vendor/react.production.min.js",
   "./vendor/react-dom.production.min.js",
   "./vendor/babel.min.js",
@@ -22,7 +22,7 @@ self.addEventListener("install", (e) => {
 
 self.addEventListener("activate", (e) => {
   e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith("iron-log-") && k !== CACHE).map((k) => caches.delete(k))))
   );
   self.clients.claim();
 });

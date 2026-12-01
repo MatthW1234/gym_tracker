@@ -64,11 +64,25 @@
   .justify-center { justify-content: center; }
   .justify-between { justify-content: space-between; }
   .text-center { text-align: center; }
+  .iron {display:grid;gap:10px;min-width:0;color:inherit}
+  .iron .ibox,.ibox.iron {padding:16px;border:1px solid var(--scrollbar-thumb);border-radius:10px;background:var(--panel)}
+  .iron .ibox {display:grid;gap:10px}
+  .iron h3,.iron p {margin:0}.iron p,.iron small {font-size:13px;line-height:1.5}
+  .iron label {display:block;font-size:13px}.iron label>input:not([type=checkbox]),.iron label>select {display:block;width:100%;margin-top:4px}
+  .iron input,.iron select,.iron button {font:inherit;color:inherit;border:1px solid var(--scrollbar-thumb);border-radius:7px;padding:8px;background:var(--app-bg);max-width:100%;min-width:0}
+  .iron button {cursor:pointer}.iron button:disabled {opacity:.45}.iron .primary {background:var(--ink);color:var(--app-bg);font-weight:600}
+  .iron .choices {max-height:200px;overflow:auto;border:1px solid var(--scrollbar-thumb);border-radius:7px}
+  .iron .choices label {padding:7px;cursor:pointer}.iron input[type=checkbox] {margin-right:8px}
+  .iron .iline {display:grid;gap:8px;border-top:1px solid var(--scrollbar-thumb);padding-block:12px 4px}
+  .iron .irow,.iron .setlist {display:flex;align-items:end;flex-wrap:wrap;gap:7px}
+  .iron .irow label {flex:1;min-width:58px}.iron .setlist span {font:12px 'IBM Plex Mono',monospace;padding:5px;background:var(--app-bg);border-radius:4px}
+  .iron details>* {margin-top:7px}.iron summary {cursor:pointer;font-size:13px}
 </style>
 </head>
 <body>
 <div id="root"></div>
 
+<script src="planner.js"></script>
 <script src="vendor/react.production.min.js"></script>
 <script src="vendor/react-dom.production.min.js"></script>
 <script src="vendor/babel.min.js"></script>
@@ -306,6 +320,8 @@ let CARDIO_COLOR = CARDIO_COLOR_DARK;
 
 function applyTheme(themeName) {
   Object.assign(COLORS, themeName === "light" ? LIGHT_PALETTE : DARK_PALETTE);
+  document.documentElement.style.setProperty("--panel", COLORS.surface);
+  document.documentElement.style.setProperty("--ink", COLORS.text);
   Object.assign(CATEGORY_COLORS, themeName === "light" ? CATEGORY_COLORS_LIGHT : CATEGORY_COLORS_DARK);
   CARDIO_COLOR = themeName === "light" ? CARDIO_COLOR_LIGHT : CARDIO_COLOR_DARK;
   computeMuscleColors();
@@ -386,14 +402,14 @@ function migrateExercises(list) {
     changed = true;
     const cat = e.category && MUSCLE_GROUPS[e.category] ? e.category : "Other";
     const muscle = hasValidMuscle ? e.muscle : MUSCLE_GROUPS[cat][0];
-    return { id: e.id, name: e.name, muscle, loadType: hasLoadType ? e.loadType : "total" };
+    return { ...e, muscle, loadType: hasLoadType ? e.loadType : "total" };
   });
   return { list: next, changed };
 }
 // Volume (tonnage) should count both sides for a "Per Side" exercise (e.g. two dumbbells), since
 // each side genuinely moves that load. 1RM/PR tracking deliberately does NOT use this multiplier —
 // est. 1RM should reflect what one side can lift, not a doubled, non-physical number.
-function loadMultiplier(exercise) { return exercise?.loadType === "perSide" ? 2 : 1; }
+function loadMultiplier(exercise) { return exercise?.gear?.assisted ? 0 : exercise?.loadType === "perSide" ? 2 : 1; }
 function isTimed(exercise) { return exercise?.loadType === "timed"; }
 function isBodyweight(exercise) { return exercise?.loadType === "bodyweight"; }
 function latestBodyweightKg(bwEntries) { return bwEntries.length ? bwEntries[bwEntries.length - 1].weightKg : 0; }
@@ -429,7 +445,7 @@ const PLATE_COLOR_LB = { 45: "#D6483F", 35: "#3573A5", 25: "#DDA83A", 10: "#4C9A
 const BAR_KG = 20, BAR_LB = 45;
 
 function genId() { return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; }
-function todayStr() { return new Date().toISOString().slice(0, 10); }
+function todayStr() { return ymd(new Date()); }
 function epley1RM(weight, reps) { return reps <= 1 ? weight : weight * (1 + reps / 30); }
 
 // ================= PROGRESSIVE OVERLOAD HELPERS =================
@@ -775,9 +791,10 @@ async function loadJSON(key, fallback) {
     return raw ? JSON.parse(raw) : fallback;
   } catch { return fallback; }
 }
-async function saveJSON(key, value) {
+function saveJSON(key, value) {
   try {
     localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
+    return true;
   } catch (e) {
     console.error("storage error", e);
     storageErrorListeners.forEach((cb) => { try { cb(e, key); } catch {} });
@@ -981,6 +998,7 @@ function GymTracker() {
   const [entries, setEntries] = useState([]);
   const [bwEntries, setBwEntries] = useState([]);
   const [routines, setRoutines] = useState([]);
+  const [sessions,setSessions]=useState([]);
   const [weekPlan, setWeekPlan] = useState({});
   const [foodEntries, setFoodEntries] = useState([]);
   const [favoriteFoods, setFavoriteFoods] = useState([]);
@@ -1020,6 +1038,7 @@ function GymTracker() {
       const migrated = migrateExercises(ex);
       setExercises(migrated.list);
       if (migrated.changed) saveJSON("exercises", migrated.list);
+      setSessions(await loadJSON("planned_sessions", []));
       setEntries(en); setBwEntries(bw); setUnit(u); setRoutines(ro); setWeekPlan(wp);
       setFoodEntries(fe); setProfile(pr); setFavoriteFoods(ff); setCardioEntries(ce);
       setCustomCardioActivities(cca); setCustomSports(cs); setLoaded(true);
@@ -1027,8 +1046,8 @@ function GymTracker() {
   }, []);
 
   const changeUnit = useCallback((u) => { setUnit(u); saveJSON("unit_pref", u); }, []);
-  const addExercise = useCallback((name, muscle, loadType) => {
-    const ex = { id: genId(), name, muscle, loadType: LOAD_TYPES.includes(loadType) ? loadType : "total" };
+  const addExercise = useCallback((name, muscle, loadType, gear = {}, familyId) => {
+    const ex = { id: genId(), name, muscle, gear, familyId, loadType: LOAD_TYPES.includes(loadType) ? loadType : "total" };
     setExercises((prev) => { const next = [...prev, ex]; saveJSON("exercises", next); return next; });
     return ex.id;
   }, []);
@@ -1043,14 +1062,176 @@ function GymTracker() {
       return next;
     });
   }, []);
-  const addEntry = useCallback((entry) => { setEntries((prev) => { const next = [...prev, entry]; saveJSON("workout_entries", next); return next; }); }, []);
+  const addEntry = (entry) => {
+    const next = [...entries, entry];
+    if (!saveJSON("workout_entries", next)) return false;
+    setEntries(next);
+    return true;
+  };
+  function storeSessions(next) {
+    if (!saveJSON("planned_sessions", next)) return false;
+    setSessions(next);
+    return true;
+  }
+  const active = sessions.find((s) => !s.finished);
+  function storeActive(s) {
+    return storeSessions(sessions.map((old) => (old.id === s.id ? s : old)));
+  }
+  function start(r, date = todayStr()) {
+    if (active) {
+      goToTab("log");
+      return;
+    }
+    const session = IronPlanner.plan(r, exercises, entries, sessions, weekPlan, date, genId());
+    if (storeSessions([...sessions, session])) goToTab("log");
+  }
+  function finish() {
+    const worked = entries.some((e) => e.sessionId === active.id && e.kind === "working");
+    if (
+      worked &&
+      active.items.some(
+        (row, n) =>
+          !row.skipped &&
+          entries.filter((e) => e.sessionId === active.id && e.slot === n && e.kind === "working").length <
+            row.targets.length,
+      ) &&
+      !confirm("Finish with unlogged sets? Completed sets will be kept.")
+    )
+      return;
+    if (!worked && !confirm("Close this workout without recording a completed routine?")) return;
+    if (worked) storeActive({ ...active, finished: true });
+    else storeSessions(sessions.filter((s) => s.id !== active.id));
+  }
+  function workoutPanel(date) {
+    if (active) {
+      const r = routines.find((r) => r.id === active.routineId);
+      return (
+        <PlannedWorkout
+          session={active}
+          {...{ entries, exercises, unit, addEntry, updateExercise, bwEntries, finish }}
+          saveSession={storeActive}
+          saveTemplate={
+            r
+              ? (rows) =>
+                  saveRoutines(
+                    routines.map((old) =>
+                      old.id === r.id
+                        ? {
+                            ...old,
+                            items: rows.map((row) => ({
+                              exerciseId: row.exerciseId,
+                              minReps: row.minReps,
+                              maxReps: row.maxReps,
+                              targetReps: row.minReps,
+                              targetSets: row.targetSets,
+                              locked: row.locked,
+                              topBackoff: row.topBackoff,
+                              confirmTwice: row.confirmTwice,
+                            })),
+                          }
+                        : old,
+                    ),
+                  )
+              : null
+          }
+          rebuild={() =>
+            r &&
+            storeActive(
+              IronPlanner.plan(r, exercises, entries, sessions, weekPlan, active.date, active.id, true),
+            )
+          }
+          makeRow={(row, id) =>
+            IronPlanner.prescribe(
+              { ...row, exerciseId: id },
+              exMap[id],
+              entries,
+              exMap,
+              active.date,
+              active.routineId,
+              r?.intervalDays || 7,
+              active.fullBreak,
+              active.id,
+            )
+          }
+        />
+      );
+    }
+    const last = sessions
+      .filter((s) => s.finished && s.date <= date)
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .pop();
+    const scheduled = routines.find((r) => r.id === weekPlan[dayNameFromDateStr(date)]);
+    const suggested =
+      scheduled || routines[(routines.findIndex((r) => r.id === last?.routineId) + 1) % routines.length];
+    return (
+      <div className="iron ibox">
+        {suggested ? (
+          <>
+            <strong>
+              {scheduled ? "Scheduled workout" : "Next in rotation"} · {suggested.name}
+            </strong>
+            <button className="primary" onClick={() => start(suggested, date)}>
+              Plan my session
+            </button>
+          </>
+        ) : null}
+        <button onClick={() => goToTab("routines")}>
+          {suggested ? "Choose another routine" : "Create a routine"}
+        </button>
+        {sessions.some((s) => s.finished) && (
+          <details>
+            <summary>Workout history</summary>
+            {sessions
+              .filter((s) => s.finished)
+              .slice()
+              .sort((a, b) => b.date.localeCompare(a.date))
+              .map((s) => (
+                <details key={s.id}>
+                  <summary>
+                    {s.name} · {s.date}
+                  </summary>
+                  {s.items.map((row, i) => {
+                    const format = (t) =>
+                      (t.load == null ? "?" : displayLoad(t.load, unit)) +
+                      unit +
+                      " × " +
+                      t.reps +
+                      (row.loadType === "timed" ? "s" : "");
+                    const actual = entries
+                      .filter((e) => e.sessionId === s.id && e.slot === i && e.kind === "working")
+                      .map((e) => ({
+                        load: e.addedPortionKg ?? e.weightKg,
+                        reps: e.durationSec || e.reps,
+                      }));
+                    return (
+                      <div className="iline" key={i}>
+                        <strong>{row.name}</strong>
+                        <span>
+                          Planned · {row.initialRow ? row.initialRow.name + " · " : ""}
+                          {(row.initialRow?.original || row.original).map(format).join(", ")}
+                        </span>
+                        {(row.initialRow ||
+                          JSON.stringify(row.targets) !== JSON.stringify(row.original)) && (
+                          <span>Adjusted · {row.targets.map(format).join(", ")}</span>
+                        )}
+                        <span>Logged · {actual.map(format).join(", ") || "Skipped"}</span>
+                      </div>
+                    );
+                  })}
+                </details>
+              ))}
+          </details>
+        )}
+      </div>
+    );
+  }
   const updateEntry = useCallback((id, updates) => {
     setEntries((prev) => { const next = prev.map((e) => (e.id === id ? { ...e, ...updates } : e)); saveJSON("workout_entries", next); return next; });
   }, []);
   const deleteEntry = useCallback((id) => { setEntries((prev) => { const next = prev.filter((e) => e.id !== id); saveJSON("workout_entries", next); return next; }); }, []);
   const addBw = useCallback((entry) => { setBwEntries((prev) => { const next = [...prev, entry].sort((a, b) => a.date.localeCompare(b.date)); saveJSON("bodyweight_entries", next); return next; }); }, []);
   const deleteBw = useCallback((id) => { setBwEntries((prev) => { const next = prev.filter((e) => e.id !== id); saveJSON("bodyweight_entries", next); return next; }); }, []);
-  const saveRoutines = useCallback((next) => { setRoutines(next); saveJSON("routines", next); }, []);
+  const saveRoutines = useCallback((next) => { if (!saveJSON("routines", next)) return false; setRoutines(next); return true; }, []);
   const saveWeekPlan = useCallback((next) => { setWeekPlan(next); saveJSON("week_plan", next); }, []);
   const saveProfile = useCallback((next) => { setProfile(next); saveJSON("profile", next); }, []);
   const addFood = useCallback((entry) => { setFoodEntries((prev) => { const next = [...prev, entry]; saveJSON("food_entries", next); return next; }); }, []);
@@ -1180,7 +1361,7 @@ function GymTracker() {
   };
 
   const onSwipeStart = useCallback((e) => {
-    if (e.touches.length > 1 || isPageZoomed()) {
+    if (e.target?.closest?.("input,select,button,textarea,[draggable=true]") || e.touches.length > 1 || isPageZoomed()) {
       gestureRef.current.active = false;
       return;
     }
@@ -1269,7 +1450,7 @@ function GymTracker() {
 
   const renderTab = (key) => {
     if (key === "log") {
-      return <LogTab exercises={exercises} entries={entries} exMap={exMap} unit={unit} addExercise={addExercise} addEntry={addEntry} updateEntry={updateEntry} deleteEntry={deleteEntry} routines={routines} weekPlan={weekPlan} setTab={goToTab} bwEntries={bwEntries} />;
+      return <LogTab workoutPanel={workoutPanel} exercises={exercises} entries={entries} exMap={exMap} unit={unit} addExercise={addExercise} addEntry={addEntry} updateEntry={updateEntry} deleteEntry={deleteEntry} routines={routines} weekPlan={weekPlan} setTab={goToTab} bwEntries={bwEntries} />;
     }
     if (key === "cardio") {
       return <CardioTab cardioEntries={cardioEntries} unit={unit} addCardio={addCardio} updateCardio={updateCardio} deleteCardio={deleteCardio}
@@ -1277,10 +1458,10 @@ function GymTracker() {
         customSports={customSports} addCustomSport={addCustomSport} deleteCustomSport={deleteCustomSport} />;
     }
     if (key === "exercises") {
-      return <ExercisesTab exercises={exercises} entries={entries} addExercise={addExercise} updateExercise={updateExercise} deleteExercise={deleteExercise} />;
+      return <ExercisesTab unit={unit} exercises={exercises} entries={entries} addExercise={addExercise} updateExercise={updateExercise} deleteExercise={deleteExercise} />;
     }
     if (key === "routines") {
-      return <RoutinesTab exercises={exercises} exMap={exMap} routines={routines} saveRoutines={saveRoutines} weekPlan={weekPlan} saveWeekPlan={saveWeekPlan} />;
+      return <RoutinesTab active={active} start={start} exercises={exercises} exMap={exMap} routines={routines} saveRoutines={saveRoutines} weekPlan={weekPlan} saveWeekPlan={saveWeekPlan} />;
     }
     if (key === "prshelf") {
       return <PRShelfTab exercises={exercises} entries={entries} unit={unit} />;
@@ -1374,7 +1555,7 @@ function GymTracker() {
 }
 
 // ================= LOG TAB =================
-function LogTab({ exercises, entries, exMap, unit, addExercise, addEntry, updateEntry, deleteEntry, routines, weekPlan, setTab, bwEntries }) {
+function LogTab({ workoutPanel, exercises, entries, exMap, unit, addExercise, addEntry, updateEntry, deleteEntry, routines, weekPlan, setTab, bwEntries }) {
   const [exerciseId, setExerciseId] = useState(exercises[0]?.id || "");
   const [weight, setWeight] = useState(""); // full weight, OR "added" weight for bodyweight/timed
   const [reps, setReps] = useState("");
@@ -1403,7 +1584,7 @@ function LogTab({ exercises, entries, exMap, unit, addExercise, addEntry, update
   const canSubmit = exerciseId && (
     exLoadType === "timed" ? durationNum > 0 :
     exLoadType === "bodyweight" ? repsNum > 0 :
-    weightNum > 0 && repsNum > 0
+    (currentEx?.gear?.assisted ? weight!=="" && weightNum>=0 : weightNum > 0) && repsNum > 0
   );
 
   const submit = () => {
@@ -1464,7 +1645,7 @@ function LogTab({ exercises, entries, exMap, unit, addExercise, addEntry, update
       updateEntry(editingEntryId, { exerciseId: editExerciseId, date: editDate, weightKg: bwKg + addedKg, reps: r, bodyweightPortionKg: bwKg, addedPortionKg: addedKg, durationSec: undefined });
     } else {
       const r = parseInt(editReps, 10);
-      if (!(w > 0) || !(r > 0)) return;
+      if (!(ex?.gear?.assisted ? editWeight!=="" && w>=0 : w>0) || !(r>0)) return;
       const weightKg = unit === "kg" ? w : lbToKg(w);
       updateEntry(editingEntryId, { exerciseId: editExerciseId, date: editDate, weightKg, reps: r, bodyweightPortionKg: undefined, addedPortionKg: undefined, durationSec: undefined });
     }
@@ -1473,49 +1654,12 @@ function LogTab({ exercises, entries, exMap, unit, addExercise, addEntry, update
 
   const todaysEntries = entries.filter((e) => e.date === date).sort((a, b) => (a.id < b.id ? 1 : -1));
   const cat = categoryOf(exMap[exerciseId]);
-  const planDayName = dayNameFromDateStr(date);
-  const planRoutineId = weekPlan[planDayName];
-  const planRoutine = routines.find((r) => r.id === planRoutineId);
-  const doneExerciseIds = new Set(todaysEntries.map((e) => e.exerciseId));
   const lastSession = exerciseId && exLoadType !== "timed" ? getLastSession(entries, exerciseId, date, unit) : null;
   const isPerSide = exLoadType === "perSide";
 
   return (
     <div className="flex flex-col" style={{ gap: 20 }}>
-      {planRoutine ? (
-        <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.line}`, borderRadius: 10, padding: 16 }}>
-          <div className="flex items-center justify-between" style={{ marginBottom: 10 }}>
-            <div className="flex items-center" style={{ gap: 7 }}>
-              <ListChecks size={14} color={COLORS.textMuted} />
-              <span style={{ fontSize: 12, color: COLORS.textMuted, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: 0.5 }}>{planDayName.toUpperCase()}'S PLAN · {planRoutine.name.toUpperCase()}</span>
-            </div>
-            <span style={{ fontSize: 11, color: COLORS.textFaint }}>{[...doneExerciseIds].filter((id) => planRoutine.items.some((i) => i.exerciseId === id)).length}/{planRoutine.items.length} done</span>
-          </div>
-          <div className="flex flex-col" style={{ gap: 5 }}>
-            {planRoutine.items.map((item) => {
-              const ex = exMap[item.exerciseId]; const done = doneExerciseIds.has(item.exerciseId);
-              if (!ex) return null;
-              return (
-                <button key={item.exerciseId} onClick={() => setExerciseId(item.exerciseId)} className="flex items-center justify-between"
-                  style={{ width: "100%", background: exerciseId === item.exerciseId ? COLORS.surfaceRaised : "transparent",
-                    border: `1px solid ${exerciseId === item.exerciseId ? CATEGORY_COLORS[categoryOf(ex)] : COLORS.line}`, borderRadius: 8, padding: "8px 10px", cursor: "pointer", textAlign: "left" }}>
-                  <div className="flex items-center" style={{ gap: 8 }}>
-                    {done ? <Check size={15} color={CATEGORY_COLORS.Legs} /> : <Circle size={13} color={COLORS.textFaint} />}
-                    <span style={{ fontSize: 13.5, color: done ? COLORS.textMuted : COLORS.text, textDecoration: done ? "line-through" : "none" }}>{ex.name}</span>
-                  </div>
-                  <span style={{ fontSize: 11, color: COLORS.textFaint, fontFamily: "'IBM Plex Mono', monospace" }}>{item.targetSets}×{item.targetReps}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ) : (
-        <button onClick={() => setTab("routines")} className="flex items-center justify-between"
-          style={{ width: "100%", background: COLORS.surface, border: `1px dashed ${COLORS.line}`, borderRadius: 10, padding: "12px 16px", cursor: "pointer" }}>
-          <span style={{ fontSize: 12.5, color: COLORS.textMuted }}>No routine planned for {planDayName}. Set up your week in Routines.</span>
-          <ChevronRight size={15} color={COLORS.textFaint} />
-        </button>
-      )}
+      {workoutPanel(date)}
 
       <div className="flex" style={{ gap: 20, flexWrap: "wrap" }}>
         <div style={{ flex: "1 1 280px", background: COLORS.surface, border: `1px solid ${COLORS.line}`, borderRadius: 10, padding: 16 }}>
@@ -1574,7 +1718,7 @@ function LogTab({ exercises, entries, exMap, unit, addExercise, addEntry, update
           ) : (
             <div className="flex" style={{ gap: 10, marginBottom: 12 }}>
               <div style={{ flex: 1 }}>
-                <label style={{ fontSize: 11, color: COLORS.textMuted }}>Weight ({unit})</label>
+                <label style={{ fontSize: 11, color: COLORS.textMuted }}>{currentEx?.gear?.assisted?"Assistance":"Weight"} ({unit})</label>
                 <input type="number" inputMode="decimal" value={weight} onChange={(e) => setWeight(e.target.value)} placeholder="0" style={{ width: "100%", padding: "9px 10px", marginTop: 5, borderRadius: 7, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 15, fontFamily: "'IBM Plex Mono', monospace" }} />
               </div>
               <div style={{ flex: 1 }}>
@@ -1644,7 +1788,7 @@ function LogTab({ exercises, entries, exMap, unit, addExercise, addEntry, update
           <div className="flex flex-col" style={{ gap: 6 }}>
             {todaysEntries.map((e) => {
               const ex = exMap[e.exerciseId]; const w = unit === "kg" ? e.weightKg : kgToLb(e.weightKg);
-              const badge = isTimed(ex) ? null : getSetBadge(entries, e.exerciseId, e.date, w, e.reps, unit);
+              const badge = isTimed(ex) || ex?.gear?.assisted ? null : getSetBadge(entries, e.exerciseId, e.date, w, e.reps, unit);
               const isEditingEntry = editingEntryId === e.id;
               if (isEditingEntry) {
                 const editCat = categoryOf(exMap[editExerciseId]);
@@ -1725,92 +1869,694 @@ function LogTab({ exercises, entries, exMap, unit, addExercise, addEntry, update
 }
 
 // ================= ROUTINES TAB =================
-function RoutinesTab({ exercises, exMap, routines, saveRoutines, weekPlan, saveWeekPlan }) {
-  const [view, setView] = useState("routines");
-  const [building, setBuilding] = useState(false);
-  const [name, setName] = useState("");
-  const [items, setItems] = useState([]);
-  const [pickExercise, setPickExercise] = useState(exercises[0]?.id || "");
-
-  const resetBuilder = () => { setName(""); setItems([]); setBuilding(false); };
-  const addItem = () => { if (!pickExercise || items.some((i) => i.exerciseId === pickExercise)) return; setItems((prev) => [...prev, { exerciseId: pickExercise, targetSets: 3, targetReps: 8 }]); };
-  const updateItem = (exerciseId, field, value) => setItems((prev) => prev.map((i) => (i.exerciseId === exerciseId ? { ...i, [field]: value } : i)));
-  const removeItem = (exerciseId) => setItems((prev) => prev.filter((i) => i.exerciseId !== exerciseId));
-  const saveRoutine = () => { if (!name.trim() || items.length === 0) return; saveRoutines([...routines, { id: genId(), name: name.trim(), items }]); resetBuilder(); };
-  const deleteRoutine = (id) => {
-    saveRoutines(routines.filter((r) => r.id !== id));
-    const nextPlan = { ...weekPlan };
-    for (const d of DAYS) if (nextPlan[d] === id) nextPlan[d] = "";
-    saveWeekPlan(nextPlan);
+function RoutinesTab({
+  exercises,
+  exMap,
+  routines,
+  saveRoutines,
+  weekPlan,
+  saveWeekPlan,
+  start,
+  active,
+}) {
+  const [view, setView] = useState("routines"),
+    [draft, setDraft] = useState(null);
+  const [search, setSearch] = useState(""),
+    [message, setMessage] = useState("");
+  const dragged = useRef(null);
+  const edit = (r) => {
+    setDraft({ ...r, items: r.items.map(IronPlanner.settings) });
+    setMessage("");
+    setSearch("");
   };
-
+  function update(id, patch) {
+    setDraft({
+      ...draft,
+      items: draft.items.map((i) => (i.exerciseId === id ? { ...i, ...patch } : i)),
+    });
+  }
+  function move(from, to) {
+    if (from === null || to < 0 || to >= draft.items.length) return;
+    const items = [...draft.items];
+    items.splice(to, 0, items.splice(from, 1)[0]);
+    setDraft({ ...draft, items });
+  }
+  function save() {
+    if (!draft.name.trim() || !draft.items.length)
+      return setMessage("Enter a name and select at least one exercise.");
+    const valid = (n) => Number.isInteger(Number(n)) && Number(n) > 0;
+    if (
+      !valid(draft.intervalDays || 7) ||
+      !valid(draft.gapMultiple || 2) ||
+      !valid(draft.returnDays || 21) ||
+      draft.items.some(
+        (i) =>
+          ![i.minReps, i.maxReps, i.targetSets].every(valid) ||
+          +i.minReps > +i.maxReps ||
+          +i.targetSets > 100,
+      )
+    )
+      return setMessage(
+        "Use positive whole numbers, up to 100 sets, with the minimum at or below the maximum.",
+      );
+    const r = {
+      ...draft,
+      name: draft.name.trim(),
+      intervalDays: draft.intervalDays ? Number(draft.intervalDays) : null,
+      items: draft.items.map(IronPlanner.settings),
+    };
+    const next = routines.some((o) => o.id === r.id)
+      ? routines.map((o) => (o.id === r.id ? r : o))
+      : [...routines, r];
+    if (saveRoutines(next)) {
+      setDraft(null);
+      setMessage("Routine saved.");
+    } else setMessage("Could not save on this device. Your draft is still open.");
+  }
+  function remove(r) {
+    if (!confirm("Delete " + r.name + "?") || !saveRoutines(routines.filter((o) => o.id !== r.id)))
+      return;
+    saveWeekPlan(Object.fromEntries(Object.entries(weekPlan).filter(([, id]) => id !== r.id)));
+  }
   return (
-    <div className="flex flex-col" style={{ gap: 18 }}>
-      <Segmented options={[{ value: "routines", label: "My Routines" }, { value: "planner", label: "Week Planner" }]} value={view} onChange={setView} />
-      {view === "routines" ? (
-        <div className="flex flex-col" style={{ gap: 14 }}>
-          {routines.length === 0 && !building && <EmptyState icon={ListChecks} title="NO ROUTINES YET" body="Build a routine — like Push Day or Leg Day — and reuse it every week." />}
-          {routines.map((r) => (
-            <div key={r.id} style={{ background: COLORS.surface, border: `1px solid ${COLORS.line}`, borderRadius: 10, padding: 14 }}>
-              <div className="flex items-center justify-between" style={{ marginBottom: 8 }}>
-                <span style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 18, letterSpacing: 0.5 }}>{r.name}</span>
-                <button onClick={() => deleteRoutine(r.id)} style={{ background: "none", border: "none", color: COLORS.textFaint, cursor: "pointer" }}><Trash2 size={14} /></button>
+    <section className="iron">
+      {!draft && (
+        <Segmented
+          options={[
+            { value: "routines", label: "My Routines" },
+            { value: "planner", label: "Week Planner" },
+          ]}
+          value={view}
+          onChange={setView}
+        />
+      )}
+      {draft ? (
+        <div className="ibox">
+          <h3>{routines.some((r) => r.id === draft.id) ? "Edit routine" : "New routine"}</h3>
+          <label>
+            Routine name
+            <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+          </label>
+          <label>
+            Usual interval in days (optional)
+            <input
+              type="number"
+              placeholder="From schedule or history"
+              value={draft.intervalDays || ""}
+              onChange={(e) => setDraft({ ...draft, intervalDays: e.target.value })}
+            />
+          </label>
+          <details>
+            <summary>Break detection</summary>
+            <label>
+              Flag a gap after this many usual intervals
+              <input
+                type="number"
+                min="1"
+                value={draft.gapMultiple ?? 2}
+                onChange={(e) => setDraft({ ...draft, gapMultiple: e.target.value })}
+              />
+            </label>
+            <label>
+              Minimum days away for a shorter return session
+              <input
+                type="number"
+                min="1"
+                value={draft.returnDays ?? 21}
+                onChange={(e) => setDraft({ ...draft, returnDays: e.target.value })}
+              />
+            </label>
+          </details>
+          <label>
+            Find exercises
+            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </label>
+          <div className="choices">
+            {exercises
+              .filter((e) => (e.name + " " + e.muscle).toLowerCase().includes(search.toLowerCase()))
+              .map((ex) => {
+                const checked = draft.items.some((i) => i.exerciseId === ex.id);
+                return (
+                  <label key={ex.id}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setDraft({
+                          ...draft,
+                          items: checked
+                            ? draft.items.filter((i) => i.exerciseId !== ex.id)
+                            : [
+                                ...draft.items,
+                                IronPlanner.settings({
+                                  exerciseId: ex.id,
+                                  minReps: isTimed(ex) ? 20 : 8,
+                                  maxReps: isTimed(ex) ? 30 : 12,
+                                }),
+                              ],
+                        })
+                      }
+                    />
+                    {ex.name}
+                  </label>
+                );
+              })}
+          </div>
+          {draft.items.map((it, n) => (
+            <div
+              className="iline"
+              key={it.exerciseId}
+              draggable
+              onDragStart={() => (dragged.current = n)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => {
+                move(dragged.current, n);
+                dragged.current = null;
+              }}
+            >
+              <strong>
+                {n + 1}. {exMap[it.exerciseId]?.name}
+              </strong>
+              <div className="irow">
+                {[
+                  ["targetSets", "Sets"],
+                  ["minReps", "Min " + (isTimed(exMap[it.exerciseId]) ? "sec" : "reps")],
+                  ["maxReps", "Max " + (isTimed(exMap[it.exerciseId]) ? "sec" : "reps")],
+                ].map(([k, label]) => (
+                  <label key={k}>
+                    {label}
+                    <input
+                      type="number"
+                      min="1"
+                      value={it[k]}
+                      onChange={(e) => update(it.exerciseId, { [k]: e.target.value })}
+                    />
+                  </label>
+                ))}
               </div>
-              <div className="flex" style={{ gap: 6, flexWrap: "wrap" }}>
-                {r.items.map((it) => { const ex = exMap[it.exerciseId]; if (!ex) return null; return (
-                  <span key={it.exerciseId} style={{ fontSize: 11.5, padding: "4px 9px", borderRadius: 99, border: `1px solid ${CATEGORY_COLORS[categoryOf(ex)]}55`, color: CATEGORY_COLORS[categoryOf(ex)], fontFamily: "'IBM Plex Mono', monospace" }}>{ex.name} {it.targetSets}×{it.targetReps}</span>
-                ); })}
+              <div className="irow">
+                <button disabled={!n} onClick={() => move(n, n - 1)}>
+                  Move up
+                </button>
+                <button disabled={n === draft.items.length - 1} onClick={() => move(n, n + 1)}>
+                  Move down
+                </button>
+                <button
+                  onClick={() => setDraft({ ...draft, items: draft.items.filter((i) => i !== it) })}
+                >
+                  Remove
+                </button>
               </div>
+              <details>
+                <summary>Progression options</summary>
+                {[
+                  ["topBackoff", "Top set followed by back-off sets"],
+                  ["locked", "Hold targets"],
+                  ["confirmTwice", "Confirm rep ceiling twice"],
+                ].map(([k, t]) => (
+                  <label key={k}>
+                    <input
+                      type="checkbox"
+                      checked={!!it[k]}
+                      onChange={(e) => update(it.exerciseId, { [k]: e.target.checked })}
+                    />
+                    {t}
+                  </label>
+                ))}
+              </details>
             </div>
           ))}
-          {building ? (
-            <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.line}`, borderRadius: 10, padding: 16 }}>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Routine name — e.g. Push Day A" style={{ width: "100%", padding: "9px 10px", borderRadius: 7, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 14, marginBottom: 12 }} />
-              <div className="flex flex-col" style={{ gap: 6, marginBottom: 12 }}>
-                {items.map((it) => { const ex = exMap[it.exerciseId]; return (
-                  <div key={it.exerciseId} className="flex items-center" style={{ gap: 8, background: COLORS.surfaceRaised, borderRadius: 7, padding: "7px 9px" }}>
-                    <span style={{ flex: 1, fontSize: 13 }}>{ex?.name}</span>
-                    <input type="number" value={it.targetSets} onChange={(e) => updateItem(it.exerciseId, "targetSets", parseInt(e.target.value) || 0)} style={{ width: 40, padding: "4px 6px", borderRadius: 5, border: `1px solid ${COLORS.line}`, background: COLORS.surface, color: COLORS.text, fontSize: 12, fontFamily: "'IBM Plex Mono', monospace" }} />
-                    <span style={{ fontSize: 11, color: COLORS.textFaint }}>sets ×</span>
-                    <input type="number" value={it.targetReps} onChange={(e) => updateItem(it.exerciseId, "targetReps", parseInt(e.target.value) || 0)} style={{ width: 40, padding: "4px 6px", borderRadius: 5, border: `1px solid ${COLORS.line}`, background: COLORS.surface, color: COLORS.text, fontSize: 12, fontFamily: "'IBM Plex Mono', monospace" }} />
-                    <span style={{ fontSize: 11, color: COLORS.textFaint }}>reps</span>
-                    <button onClick={() => removeItem(it.exerciseId)} style={{ background: "none", border: "none", color: COLORS.textFaint, cursor: "pointer" }}><X size={13} /></button>
-                  </div>
-                ); })}
-              </div>
-              <div className="flex items-center" style={{ gap: 8, marginBottom: 14 }}>
-                <select value={pickExercise} onChange={(e) => setPickExercise(e.target.value)} style={{ flex: 1, padding: "8px 10px", borderRadius: 7, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 13 }}>
-                  {CATEGORIES.map((c) => (<optgroup key={c} label={c}>{exercises.filter((e) => categoryOf(e) === c).map((e) => <option key={e.id} value={e.id}>{e.name} · {e.muscle}</option>)}</optgroup>))}
-                </select>
-                <button onClick={addItem} className="flex items-center" style={{ gap: 4, padding: "8px 12px", borderRadius: 7, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 12.5, cursor: "pointer" }}><Plus size={13} /> Add</button>
-              </div>
-              <div className="flex" style={{ gap: 8 }}>
-                <button onClick={saveRoutine} disabled={!name.trim() || items.length === 0} style={{ flex: 1, padding: "10px 0", borderRadius: 8, border: "none", background: name.trim() && items.length ? COLORS.text : COLORS.line, color: name.trim() && items.length ? COLORS.bg : COLORS.textFaint, fontWeight: 700, fontSize: 13, cursor: name.trim() && items.length ? "pointer" : "not-allowed" }}>Save Routine</button>
-                <button onClick={resetBuilder} style={{ padding: "10px 16px", borderRadius: 8, border: `1px solid ${COLORS.line}`, background: "transparent", color: COLORS.textMuted, fontSize: 13, cursor: "pointer" }}>Cancel</button>
-              </div>
-            </div>
-          ) : (
-            <button onClick={() => setBuilding(true)} className="flex items-center justify-center" style={{ gap: 6, padding: "12px 0", borderRadius: 8, border: `1px dashed ${COLORS.line}`, background: "transparent", color: COLORS.textMuted, fontSize: 13, cursor: "pointer" }}><Plus size={14} /> New routine</button>
-          )}
+          <div className="irow">
+            <button className="primary" onClick={save}>
+              Save routine
+            </button>
+            <button
+              onClick={() => {
+                setDraft(null);
+                setMessage("");
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : view === "planner" ? (
+        <div className="ibox">
+          {DAYS.map((d) => (
+            <label key={d}>
+              {d}
+              <select
+                value={weekPlan[d] || ""}
+                onChange={(e) => saveWeekPlan({ ...weekPlan, [d]: e.target.value })}
+              >
+                <option value="">Rest day</option>
+                {routines.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
         </div>
       ) : (
-        <div className="flex flex-col" style={{ gap: 8 }}>
-          {routines.length === 0 && <EmptyState icon={CalendarDays} title="BUILD A ROUTINE FIRST" body="Create at least one routine before planning your week." />}
-          {DAYS.map((d) => (
-            <div key={d} className="flex items-center justify-between" style={{ background: COLORS.surface, border: `1px solid ${COLORS.line}`, borderRadius: 8, padding: "10px 14px" }}>
-              <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 13, fontWeight: 600, width: 44 }}>{d}</span>
-              <select value={weekPlan[d] || ""} onChange={(e) => saveWeekPlan({ ...weekPlan, [d]: e.target.value })} style={{ flex: 1, marginLeft: 12, padding: "7px 10px", borderRadius: 7, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 13 }}>
-                <option value="">Rest day</option>
-                {routines.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-              </select>
+        <>
+          <button onClick={() => edit({ id: genId(), name: "", items: [] })}>+ New routine</button>
+          {routines.map((r) => (
+            <div className="ibox" key={r.id}>
+              <h3>{r.name}</h3>
+              {r.items.map((it, n) => (
+                <div key={n}>
+                  {exMap[it.exerciseId]?.name} · {it.targetSets} × {it.minReps || it.targetReps}–
+                  {it.maxReps || it.targetReps} {isTimed(exMap[it.exerciseId]) ? "sec" : "reps"}
+                </div>
+              ))}
+              <div className="irow">
+                <button
+                  className="primary"
+                  disabled={active && active.routineId !== r.id}
+                  onClick={() => start(r)}
+                >
+                  {active?.routineId === r.id ? "Resume workout" : "Start workout"}
+                </button>
+                <button onClick={() => edit(r)}>Edit</button>
+                <button onClick={() => remove(r)}>Delete</button>
+              </div>
             </div>
           ))}
-        </div>
+        </>
+      )}
+      {message && <div role="status">{message}</div>}
+    </section>
+  );
+}
+const displayLoad = (kg, unit) =>
+  kg == null ? "" : Number((unit === "kg" ? kg : kgToLb(kg)).toFixed(3));
+const enteredKg = (n, unit) => (unit === "kg" ? Number(n) : lbToKg(Number(n)));
+function Equipment({ gear, onChange, unit, loadType }) {
+  const [mode, setMode] = useState(gear?.loads?.length ? "stack" : gear?.step ? "fixed" : "manual");
+  const [value, setValue] = useState(
+    gear?.loads?.map((n) => displayLoad(n, unit)).join(", ") ||
+      (gear?.step ? String(displayLoad(gear.step, unit)) : ""),
+  );
+  const [assisted, setAssisted] = useState(!!gear?.assisted);
+  function change(m, v, a) {
+    setMode(m);
+    setValue(v);
+    setAssisted(a);
+    const nums = v.split(",").map((x) => (x.trim() === "" ? NaN : enteredKg(x.trim(), unit)));
+    const ok =
+      m === "manual" ||
+      (nums.every((n) => Number.isFinite(n) && (m === "stack" ? n >= 0 : n > 0)) &&
+        (m === "stack" || nums.length === 1));
+    onChange(
+      ok
+        ? {
+            assisted: a,
+            step: m === "fixed" ? nums[0] : null,
+            loads: m === "stack" ? [...new Set(nums)].sort((a, b) => a - b) : [],
+          }
+        : null,
+    );
+  }
+  return (
+    <div className="iron">
+      <label>
+        Available loads ({unit})
+        <select value={mode} onChange={(e) => change(e.target.value, "", assisted)}>
+          <option value="manual">Ask when ready to progress</option>
+          <option value="fixed">Fixed increment</option>
+          <option value="stack">List of available weights</option>
+        </select>
+      </label>
+      {mode !== "manual" && (
+        <label>
+          {mode === "fixed" ? "Weight increment" : "Weights, separated by commas"}
+          <input
+            value={value}
+            placeholder={mode === "fixed" ? "2.5" : "45, 52, 59, 66"}
+            onChange={(e) => change(mode, e.target.value, assisted)}
+          />
+        </label>
+      )}
+      {loadType === "total" && (
+        <label>
+          <input
+            type="checkbox"
+            checked={assisted}
+            onChange={(e) => change(mode, value, e.target.checked)}
+          />
+          Assisted machine (less assistance is harder)
+        </label>
       )}
     </div>
   );
 }
-
+function PlannedWorkout({
+  session,
+  entries,
+  saveSession,
+  exercises,
+  unit,
+  addEntry,
+  updateExercise,
+  bwEntries,
+  finish,
+  makeRow,
+  rebuild,
+  saveTemplate,
+}) {
+  const used = entries.filter((e) => e.sessionId === session.id);
+  const [feedback, setFeedback] = useState("");
+  function change(n, patch) {
+    saveSession({
+      ...session,
+      items: session.items.map((row, i) => (i === n ? { ...row, ...patch } : row)),
+    });
+  }
+  return (
+    <div className="iron ibox">
+      <h3>{session.name}</h3>
+      <small>
+        {session.date} ·{" "}
+        {session.age === null
+          ? "First recorded session of this routine"
+          : "Routine last completed " + session.age + "d ago"}
+        {session.overdue ? " · Longer than usual" : ""}
+      </small>
+      {session.fullBreak && (
+        <p>
+          {session.gap} days since your last logged strength session. One fewer set where possible.{" "}
+          {!used.length && <button onClick={rebuild}>I trained elsewhere</button>}
+        </p>
+      )}
+      {session.items.map((row, n) => {
+        const ex = exercises.find((e) => e.id === row.exerciseId);
+        if (!ex) return <p key={n}>{row.name} was removed from Exercises.</p>;
+        const recorded = used.filter((e) => e.slot === n);
+        const index = row.targets.findIndex((t, i) => !recorded.some((e) => e.setIndex === i));
+        const swap = (id) => {
+          const replacement = makeRow(row, id);
+          change(n, {
+            ...replacement,
+            initialRow: row.initialRow || { name: row.name, original: row.original },
+          });
+        };
+        return (
+          <div className="iline" key={n}>
+            <strong>{row.name}</strong>
+            <p>{row.reason}</p>
+            {row.sourceDate && (
+              <small>
+                Last comparable session · {row.sourceDate} ·{" "}
+                {row.sourceSets
+                  .map(
+                    (t) => displayLoad(t.load, unit) + unit + " × " + t.reps + (isTimed(ex) ? "s" : ""),
+                  )
+                  .join(", ")}
+              </small>
+            )}
+            <div className="setlist">
+              {row.targets.map((t, i) => {
+                const actual = recorded.find((e) => e.setIndex === i);
+                return (
+                  <span key={i}>
+                    {t.role ? t.role + " " : ""}
+                    {actual ? "✓ " : ""}
+                    {actual || t.load != null
+                      ? displayLoad(
+                          actual ? (isBodyweight(ex) ? actual.addedPortionKg : actual.weightKg) : t.load,
+                          unit,
+                        )
+                      : "?"}
+                    {unit} × {actual ? actual.durationSec || actual.reps : t.reps}
+                    {isTimed(ex) ? "s" : ""}
+                  </span>
+                );
+              })}
+            </div>
+            {row.skipped ? (
+              <button onClick={() => change(n, { skipped: false })}>Resume exercise</button>
+            ) : (
+              index >= 0 && (
+                <SetInput
+                  key={[
+                    session.id,
+                    n,
+                    row.exerciseId,
+                    index,
+                    row.targets[index].load,
+                    row.targets[index].reps,
+                    unit,
+                  ].join("/")}
+                  {...{ row, ex, index, unit }}
+                  revise={(load,reps)=>change(n,{
+                    targets:row.targets.map((t,i)=>i===index?{...t,load,reps}:t),
+                    reason:"Target edited for this workout."
+                  })}
+                  log={(load, reps, effort, kind) => {
+                    const bw = latestBodyweightKg(bwEntries);
+                    const entry = {
+                      id: genId(),
+                      sessionId: session.id,
+                      routineId: session.routineId,
+                      slot: n,
+                      setIndex: kind === "working" ? index : null,
+                      exerciseId: ex.id,
+                      date: session.date,
+                      weightKg: isBodyweight(ex) ? bw + load : load,
+                      reps: isTimed(ex) ? null : reps,
+                      loadType: ex.loadType,
+                      range: row.minReps + "-" + row.maxReps,
+                      kind,
+                      effort: effort === "rir0" ? "maximal" : effort,
+                      rir: effort.startsWith("rir") ? Number(effort.slice(3)) : null,
+                      role: row.targets[index].role,
+                      limited: session.fullBreak || row.overdue,
+                      planned: row.targets[index],
+                      originalTarget: row.original[index],
+                      trialLoad: row.targets[0]?.trialLoad,
+                    };
+                    if (isBodyweight(ex))
+                      Object.assign(entry, { addedPortionKg: load, bodyweightPortionKg: bw });
+                    if (isTimed(ex)) entry.durationSec = reps;
+                    if (addEntry(entry)) {
+                      setFeedback(ex.name + " set logged.");
+                      if (
+                        kind === "working" &&
+                        row.targets.some(
+                          (t, i) => i > index && t.load == null && t.role === row.targets[index].role,
+                        )
+                      )
+                        change(n, {
+                          targets: row.targets.map((t, i) =>
+                            i > index && t.load == null && t.role === row.targets[index].role
+                              ? { ...t, load }
+                              : t,
+                          ),
+                        });
+                    }
+                  }}
+                />
+              )
+            )}
+            {index > 0 && !row.topBackoff && !row.skipped && recorded.some((e) => e.setIndex === 0) && (
+              <button
+                onClick={() => {
+                  const actual = recorded.find((e) => e.setIndex === 0),
+                    delta = (actual.reps || actual.durationSec) - row.targets[0].reps;
+                  const kg = isBodyweight(ex) ? actual.addedPortionKg : actual.weightKg;
+                  change(n, {
+                    targets: row.targets.map((t, i) =>
+                      i < index
+                        ? t
+                        : {
+                            load:
+                              actual.effort === "maximal"
+                                ? (IronPlanner.nextLoad(ex, kg, true) ?? kg)
+                                : kg,
+                            reps: Math.max(
+                              1,
+                              Math.min(
+                                row.maxReps,
+                                t.reps + delta - (actual.effort === "maximal" ? 1 : 0),
+                              ),
+                            ),
+                          },
+                    ),
+                    reason: "Remaining targets adjusted from your first working set.",
+                  });
+                }}
+              >
+                Adjust remaining sets from set one
+              </button>
+            )}
+            {row.askLoad && !recorded.length && (
+              <NextSetting
+                {...{ row, unit, ex }}
+                apply={(gear, load) => {
+                  updateExercise(ex.id, { gear });
+                  const big = Math.abs(load - row.targets[0].load) > row.targets[0].load * 0.12;
+                  change(n, {
+                    askLoad: false,
+                    reason: "Confirmed equipment setting.",
+                    targets: row.targets.map((t, i) =>
+                      big && i > 0 ? t : { load, reps: row.minReps, trialLoad: big ? load : null },
+                    ),
+                  });
+                }}
+              />
+            )}
+            {index >= 0 && !row.skipped && (
+              <details>
+                <summary>Change this workout</summary>
+                {!recorded.length && (
+                  <label>
+                    Swap exercise
+                    <select value={ex.id} onChange={(e) => swap(e.target.value)}>
+                      {exercises
+                        .filter(
+                          (e) => e.id === ex.id || !session.items.some((i) => i.exerciseId === e.id),
+                        )
+                        .map((e) => (
+                          <option key={e.id} value={e.id}>
+                            {e.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                )}
+                <button
+                  onClick={() =>
+                    change(n, {
+                      targets: [...row.targets, { ...row.targets[row.targets.length - 1] }],
+                      targetSets: row.targetSets + 1,
+                    })
+                  }
+                >
+                  Add a working set
+                </button>
+                <button onClick={() => change(n, { skipped: true })}>Skip remaining sets</button>
+              </details>
+            )}
+          </div>
+        );
+      })}
+      {saveTemplate && (
+        <details>
+          <summary>Routine changes</summary>
+          <button
+            onClick={() => {
+              if (
+                confirm("Save this workout’s exercise list and prescription to the routine?") &&
+                saveTemplate(session.items)
+              )
+                setFeedback("Routine updated.");
+            }}
+          >
+            Save exercise changes to routine
+          </button>
+        </details>
+      )}
+      <div role="status">{feedback}</div>
+      <button className="primary" onClick={finish}>
+        {used.length ? "Finish workout" : "Discard workout"}
+      </button>
+    </div>
+  );
+}
+function NextSetting({ ex, row, unit, apply }) {
+  const [v, set] = useState("");
+  const current = row.targets[0].load,
+    value = enteredKg(v, unit);
+  const assisted = ex.gear?.assisted;
+  return (
+    <label>
+      Next available {assisted ? "assistance" : "weight"} ({unit})
+      <div className="irow">
+        <input type="number" value={v} onChange={(e) => set(e.target.value)} />
+        <button
+          disabled={!v || value < 0 || !(assisted ? value < current : value > current)}
+          onClick={() =>
+            apply(
+              {
+                ...ex.gear,
+                loads: [...new Set([...(ex.gear?.loads || []), current, value])].sort((a, b) => a - b),
+              },
+              value,
+            )
+          }
+        >
+          Remember setting
+        </button>
+      </div>
+    </label>
+  );
+}
+function SetInput({ row, ex, index, unit, log, revise }) {
+  const t = row.targets[index];
+  const [w, setW] = useState(displayLoad(t.load, unit)),
+    [r, setR] = useState(t.reps),
+    [effort, setEffort] = useState(""),
+    [kind, setKind] = useState("working");
+  const optional = isTimed(ex) || isBodyweight(ex);
+  const valid =
+    Number.isFinite(Number(w)) &&
+    (optional ? +w >= 0 : w !== "" && (ex.gear?.assisted ? +w >= 0 : +w > 0)) &&
+    Number.isInteger(+r) &&
+    +r > 0;
+  return (
+    <div>
+      <div className="irow">
+        <label>
+          {ex.gear?.assisted
+            ? "Assistance"
+            : optional
+              ? "Added load"
+              : ex.loadType === "perSide"
+                ? "Per side"
+                : "Load"}{" "}
+          ({unit})<input type="number" step="any" value={w} onChange={(e) => setW(e.target.value)} />
+        </label>
+        <label>
+          {isTimed(ex) ? "Seconds" : "Reps"}
+          <input type="number" value={r} onChange={(e) => setR(e.target.value)} />
+        </label>
+      </div>
+      <div className="irow">
+        <select aria-label="Effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
+          <option value="">Effort (optional)</option>
+          <option>easy</option>
+          <option>about right</option>
+          <option>maximal</option>
+          <optgroup label="Reps in reserve">
+            {[0, 1, 2, 3, 4].map((n) => (
+              <option key={n} value={"rir" + n}>
+                {n} RIR
+              </option>
+            ))}
+          </optgroup>
+        </select>
+        <select aria-label="Set type" value={kind} onChange={(e) => setKind(e.target.value)}>
+          {["working", "warm-up", "drop"].map((s) => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
+        <button
+          disabled={!valid}
+          onClick={() => {
+            log(enteredKg(w, unit), +r, effort, kind);
+            setKind("working");
+          }}
+        >
+          Log {kind === "working" ? "set " + (index + 1) : kind}
+        </button>
+        {valid && kind==="working" && (Number(w)!==displayLoad(t.load,unit) || +r!==t.reps) &&
+          <button onClick={()=>revise(enteredKg(w,unit),+r)}>Use as target</button>}
+      </div>
+    </div>
+  );
+}
 // ================= PR SHELF TAB =================
 function PRShelfTab({ exercises, entries, unit }) {
   const exMapLocal = useMemo(() => Object.fromEntries(exercises.map((e) => [e.id, e])), [exercises]);
@@ -1820,7 +2566,7 @@ function PRShelfTab({ exercises, entries, unit }) {
       if (isTimed(exMapLocal[e.exerciseId])) continue; // "heaviest set" doesn't mean anything for a timed hold
       const w = unit === "kg" ? e.weightKg : kgToLb(e.weightKg);
       const cur = map[e.exerciseId];
-      if (!cur || w > cur.weight || (w === cur.weight && e.reps > cur.reps)) map[e.exerciseId] = { weight: w, reps: e.reps, date: e.date };
+      if (!cur || (exMapLocal[e.exerciseId]?.gear?.assisted ? w < cur.weight : w > cur.weight) || (w === cur.weight && e.reps > cur.reps)) map[e.exerciseId] = { weight: w, reps: e.reps, date: e.date };
     }
     return map;
   }, [entries, unit, exMapLocal]);
@@ -1830,7 +2576,7 @@ function PRShelfTab({ exercises, entries, unit }) {
 
   return (
     <div className="flex flex-col" style={{ gap: 18 }}>
-      <div style={{ fontSize: 12, color: COLORS.textMuted, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: 0.5 }}>HEAVIEST SINGLE SET PER EXERCISE</div>
+      <div style={{ fontSize: 12, color: COLORS.textMuted, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: 0.5 }}>BEST SET PER EXERCISE</div>
       {CATEGORIES.map((cat) => {
         const inCat = withPRs.filter((e) => categoryOf(e) === cat);
         if (inCat.length === 0) return null;
@@ -1847,7 +2593,7 @@ function PRShelfTab({ exercises, entries, unit }) {
                     <span style={{ fontSize: 13, color: COLORS.text }}>{ex.name}</span>
                     <Trophy size={14} color={CATEGORY_COLORS[cat]} />
                   </div>
-                  <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 28, letterSpacing: 0.5 }}>{fmt(pr.weight)}{unit} <span style={{ fontSize: 15, color: COLORS.textMuted, fontFamily: "'IBM Plex Mono', monospace" }}>× {pr.reps}</span></div>
+                  <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 28, letterSpacing: 0.5 }}>{fmt(pr.weight)}{unit}{ex.gear?.assisted?" assistance":""} <span style={{ fontSize: 15, color: COLORS.textMuted, fontFamily: "'IBM Plex Mono', monospace" }}>× {pr.reps}</span></div>
                   <div style={{ fontSize: 11, color: COLORS.textFaint, marginTop: 2 }}>{pr.date}</div>
                 </div>
               ); })}
@@ -1892,7 +2638,7 @@ function ProgressTab({ exercises, entries, unit, bwEntries }) {
       <select value={exerciseId} onChange={(e) => setExerciseId(e.target.value)} style={{ padding: "9px 10px", borderRadius: 7, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 13.5, maxWidth: 320 }}>
         {CATEGORIES.map((c) => (<optgroup key={c} label={c}>{exercises.filter((e) => categoryOf(e) === c).map((e) => (<option key={e.id} value={e.id}>{e.name} · {e.muscle}</option>))}</optgroup>))}
       </select>
-      {isTimed(selectedEx) ? (
+      {selectedEx?.gear?.assisted ? <div className="iron ibox"><strong>Assistance history</strong>{[...exEntries].reverse().slice(0,24).map(e=><span key={e.id}>{e.date} · {displayLoad(e.weightKg,unit)}{unit} assistance × {e.reps}</span>)}</div> : isTimed(selectedEx) ? (
         <EmptyState icon={Minus} title="NOT AVAILABLE FOR TIMED EXERCISES" body="Estimated 1RM and trend tracking are built around weight × reps, which doesn't apply to a timed hold. This isn't tracked yet for Timed-type exercises." />
       ) : byDate.length === 0 ? (
         <EmptyState icon={TrendingUp} title="NO DATA YET" body="Log a few sets for this exercise on the Log tab and your progress curve will show up here." />
@@ -3090,13 +3836,15 @@ function NutritionTab({ bwEntries, unit, foodEntries, addFood, deleteFood, profi
 }
 
 // ================= EXERCISES TAB =================
-function ExercisesTab({ exercises, entries, addExercise, updateExercise, deleteExercise }) {
+function ExercisesTab({ unit, exercises, entries, addExercise, updateExercise, deleteExercise }) {
   const [name, setName] = useState("");
   const [muscle, setMuscle] = useState("Chest");
+  const [gear,setGear]=useState({}), [gearKey,setGearKey]=useState(0);
   const [loadType, setLoadType] = useState("total");
   const [editingId, setEditingId] = useState(null);
   const [editName, setEditName] = useState("");
   const [editMuscle, setEditMuscle] = useState("Chest");
+  const [editGear,setEditGear]=useState({});
   const [editLoadType, setEditLoadType] = useState("total");
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [search, setSearch] = useState("");
@@ -3113,16 +3861,17 @@ function ExercisesTab({ exercises, entries, addExercise, updateExercise, deleteE
     : exercises;
 
   const handleAdd = () => {
-    if (!name.trim()) return;
-    addExercise(name.trim(), muscle, loadType);
+    if (!name.trim() || !gear) return;
+    addExercise(name.trim(), muscle, loadType, {...gear,assisted:loadType==="total" && gear.assisted});
+    setGear({});setGearKey(k=>k+1);
     setName("");
   };
 
-  const startEdit = (ex) => { setEditingId(ex.id); setEditName(ex.name); setEditMuscle(ex.muscle); setEditLoadType(LOAD_TYPES.includes(ex.loadType) ? ex.loadType : "total"); setConfirmDeleteId(null); };
+  const startEdit = (ex) => { setEditingId(ex.id); setEditGear(ex.gear || {}); setEditName(ex.name); setEditMuscle(ex.muscle); setEditLoadType(LOAD_TYPES.includes(ex.loadType) ? ex.loadType : "total"); setConfirmDeleteId(null); };
   const cancelEdit = () => setEditingId(null);
   const saveEdit = (id) => {
-    if (!editName.trim()) return;
-    updateExercise(id, { name: editName.trim(), muscle: editMuscle, loadType: editLoadType });
+    if (!editName.trim() || !editGear) return;
+    updateExercise(id, { name: editName.trim(), muscle: editMuscle, loadType: editLoadType, gear: {...editGear,assisted:editLoadType==="total" && editGear.assisted} });
     setEditingId(null);
   };
 
@@ -3150,7 +3899,8 @@ function ExercisesTab({ exercises, entries, addExercise, updateExercise, deleteE
             : loadType === "timed" ? "You'll log a duration instead of reps (e.g. a plank hold), with an optional added weight."
             : "You'll log the total combined weight (barbell, machine, etc.)."}
         </div>
-        <button onClick={handleAdd} disabled={!name.trim()} className="flex items-center justify-center"
+        <details className="iron" style={{marginBottom:12}}><summary>Equipment settings</summary><Equipment key={gearKey+unit} gear={gear} unit={unit} loadType={loadType} onChange={setGear}/>{!gear && <small>Enter valid weights to add this exercise.</small>}</details>
+        <button onClick={handleAdd} disabled={!name.trim() || !gear} className="flex items-center justify-center"
           style={{ gap: 5, width: "100%", padding: "9px 16px", borderRadius: 7, border: "none", background: name.trim() ? COLORS.text : COLORS.line, color: name.trim() ? COLORS.bg : COLORS.textFaint, fontWeight: 700, fontSize: 12.5, cursor: name.trim() ? "pointer" : "not-allowed" }}>
           <Plus size={13} /> Add
         </button>
@@ -3199,9 +3949,12 @@ function ExercisesTab({ exercises, entries, addExercise, updateExercise, deleteE
                         </div>
                         <div style={{ maxWidth: 260 }}>
                           <LoadTypePicker value={editLoadType} onChange={setEditLoadType} />
+                          <Equipment key={ex.id+unit} gear={ex.gear} loadType={editLoadType} unit={unit} onChange={setEditGear}/>
+                          {!editGear && <small>Enter valid available weights before saving.</small>}
                         </div>
                         <div className="flex" style={{ gap: 8 }}>
-                          <button onClick={() => saveEdit(ex.id)} style={{ flex: 1, padding: "7px 0", borderRadius: 6, border: "none", background: COLORS.text, color: COLORS.bg, fontWeight: 700, fontSize: 12, cursor: "pointer" }}>Save</button>
+                          <button disabled={!editGear} onClick={() => saveEdit(ex.id)} style={{ flex: 1, padding: "7px 0", borderRadius: 6, border: "none", background: COLORS.text, color: COLORS.bg, fontWeight: 700, fontSize: 12, cursor: "pointer" }}>Save</button>
+                          <button onClick={()=>{const id=addExercise(ex.name+" (other machine)",ex.muscle,ex.loadType,{},ex.familyId||ex.id);setSearch("");startEdit({...ex,id,name:ex.name+" (other machine)",gear:{}});}}>Add machine variant</button>
                           <button onClick={cancelEdit} style={{ padding: "7px 14px", borderRadius: 6, border: `1px solid ${COLORS.line}`, background: "transparent", color: COLORS.textMuted, fontSize: 12, cursor: "pointer" }}>Cancel</button>
                         </div>
                       </div>
@@ -3680,7 +4433,7 @@ function MuscleBreakdown({ byMuscle, unit, title = "BY MUSCLE GROUP" }) {
 }
 
 // ================= SETTINGS PANEL (Backup & Restore) =================
-const BACKUP_KEYS = ["exercises", "workout_entries", "bodyweight_entries", "unit_pref", "theme_pref", "routines", "week_plan", "food_entries", "favorite_foods", "cardio_entries", "custom_cardio_activities", "custom_sports", "profile"];
+const BACKUP_KEYS = ["planned_sessions", "exercises", "workout_entries", "bodyweight_entries", "unit_pref", "theme_pref", "routines", "week_plan", "food_entries", "favorite_foods", "cardio_entries", "custom_cardio_activities", "custom_sports", "profile"];
 
 function SettingsPanel({ exercises, entries, bwEntries, routines, foodEntries, onClose, theme, setTheme }) {
   const [status, setStatus] = useState(null); // { type: "success" | "error", message }
@@ -3736,6 +4489,7 @@ function SettingsPanel({ exercises, entries, bwEntries, routines, foodEntries, o
 
   const confirmRestore = () => {
     if (!pendingImport) return;
+    if (!pendingImport.data.planned_sessions) localStorage.removeItem(STORAGE_PREFIX+"planned_sessions");
     for (const key of BACKUP_KEYS) {
       if (Object.prototype.hasOwnProperty.call(pendingImport.data, key)) {
         localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(pendingImport.data[key]));
@@ -3885,7 +4639,7 @@ root.render(<ErrorBoundary><GymTracker /></ErrorBoundary>);
 </script>
 
 <script>
-  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+  if ("serviceWorker" in navigator && window.isSecureContext && location.protocol !== "file:") {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("sw.js").catch(() => {});
     });
