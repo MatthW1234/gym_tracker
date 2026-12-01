@@ -72,7 +72,11 @@
   .iron input,.iron select,.iron button {font:inherit;color:inherit;border:1px solid var(--scrollbar-thumb);border-radius:7px;padding:8px;background:var(--app-bg);max-width:100%;min-width:0}
   .iron button {cursor:pointer}.iron button:disabled {opacity:.45}.iron .primary {background:var(--ink);color:var(--app-bg);font-weight:600}
   .iron .choices {max-height:200px;overflow:auto;border:1px solid var(--scrollbar-thumb);border-radius:7px}
-  .iron .choices label {padding:7px;cursor:pointer}.iron input[type=checkbox] {margin-right:8px}
+  .iron input[type=checkbox] {margin-right:8px}
+  .iron .choices label {display:flex;align-items:center;gap:10px;min-height:44px;padding:8px 12px;cursor:pointer}
+  .iron .choices label + label {border-top:1px solid var(--scrollbar-thumb)}
+  .iron .choices input {flex:none;width:18px;height:18px;margin:0}
+  .iron .routine-actions button {min-height:44px}
   .iron .iline {display:grid;gap:8px;border-top:1px solid var(--scrollbar-thumb);padding-block:12px 4px}
   .iron .irow,.iron .setlist {display:flex;align-items:end;flex-wrap:wrap;gap:7px}
   .iron .irow label {flex:1;min-width:58px}.iron .setlist span {font:12px 'IBM Plex Mono',monospace;padding:5px;background:var(--app-bg);border-radius:4px}
@@ -82,7 +86,7 @@
 <body>
 <div id="root"></div>
 
-<script src="planner.js"></script>
+<script src="planner.js?v=4"></script>
 <script src="vendor/react.production.min.js"></script>
 <script src="vendor/react-dom.production.min.js"></script>
 <script src="vendor/babel.min.js"></script>
@@ -1361,8 +1365,9 @@ function GymTracker() {
   };
 
   const onSwipeStart = useCallback((e) => {
-    if (e.target?.closest?.("input,select,button,textarea,[draggable=true]") || e.touches.length > 1 || isPageZoomed()) {
+    if (e.target?.closest?.("input,select,button,textarea,label,summary,[data-no-tab-swipe],[draggable=true]") || e.touches.length > 1 || isPageZoomed()) {
       gestureRef.current.active = false;
+      gestureRef.current.locked = null;
       return;
     }
     const t = e.touches[0];
@@ -1404,14 +1409,16 @@ function GymTracker() {
     applyDrag(dx, g);
   }, [nextKey, prevKey]);
 
-  const onSwipeEnd = useCallback(() => {
+  const onSwipeEnd = useCallback((e) => {
     const g = gestureRef.current;
+    const wasHorizontal = g.active && g.locked === "h";
     g.active = false;
-    if (g.locked !== "h") return;
+    g.locked = null;
+    if (!wasHorizontal) return;
     const w = g.containerWidth || 1;
     const dist = Math.abs(g.lastDx || 0);
     const COMMIT_FRACTION = 0.4; // must pull the next tab at least 40% of the way across
-    const commit = dist > w * COMMIT_FRACTION;
+    const commit = e.type !== "touchcancel" && dist > w * COMMIT_FRACTION;
     const dir = g.dir;
     const targetPx = commit ? (dir === 1 ? -w : 0) : (dir === 1 ? 0 : -w);
     if (trackRef.current) {
@@ -1889,6 +1896,20 @@ function RoutinesTab({
     setMessage("");
     setSearch("");
   };
+  function toggleExercise(ex, selected) {
+    setDraft((current) => {
+      const items = current.items.filter((item) => item.exerciseId !== ex.id);
+      if (selected) {
+        if (items.length !== current.items.length) return current;
+        items.push(IronPlanner.settings({
+          exerciseId: ex.id,
+          minReps: isTimed(ex) ? 20 : 8,
+          maxReps: isTimed(ex) ? 30 : 12,
+        }));
+      }
+      return { ...current, items };
+    });
+  }
   function update(id, patch) {
     setDraft({
       ...draft,
@@ -1951,7 +1972,7 @@ function RoutinesTab({
         />
       )}
       {draft ? (
-        <div className="ibox">
+        <div className="ibox" data-no-tab-swipe>
           <h3>{routines.some((r) => r.id === draft.id) ? "Edit routine" : "New routine"}</h3>
           <label>
             Routine name
@@ -1991,7 +2012,10 @@ function RoutinesTab({
             Find exercises
             <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
           </label>
-          <div className="choices">
+          <small id="exercise-selection-count" aria-live="polite">
+            {draft.items.length} {draft.items.length === 1 ? "exercise" : "exercises"} selected
+          </small>
+          <div className="choices" role="group" aria-label="Exercises" aria-describedby="exercise-selection-count">
             {exercises
               .filter((e) => (e.name + " " + e.muscle).toLowerCase().includes(search.toLowerCase()))
               .map((ex) => {
@@ -2001,21 +2025,7 @@ function RoutinesTab({
                     <input
                       type="checkbox"
                       checked={checked}
-                      onChange={() =>
-                        setDraft({
-                          ...draft,
-                          items: checked
-                            ? draft.items.filter((i) => i.exerciseId !== ex.id)
-                            : [
-                                ...draft.items,
-                                IronPlanner.settings({
-                                  exerciseId: ex.id,
-                                  minReps: isTimed(ex) ? 20 : 8,
-                                  maxReps: isTimed(ex) ? 30 : 12,
-                                }),
-                              ],
-                        })
-                      }
+                      onChange={(event) => toggleExercise(ex, event.target.checked)}
                     />
                     {ex.name}
                   </label>
@@ -2086,7 +2096,8 @@ function RoutinesTab({
               </details>
             </div>
           ))}
-          <div className="irow">
+          {message && <div role="status">{message}</div>}
+          <div className="irow routine-actions">
             <button className="primary" onClick={save}>
               Save routine
             </button>
@@ -2146,7 +2157,7 @@ function RoutinesTab({
           ))}
         </>
       )}
-      {message && <div role="status">{message}</div>}
+      {!draft && message && <div role="status">{message}</div>}
     </section>
   );
 }
@@ -4563,6 +4574,7 @@ function SettingsPanel({ exercises, entries, bwEntries, routines, foodEntries, o
       <div style={{ fontSize: 10.5, color: COLORS.textFaint, marginTop: 12 }}>
         All your data lives only on this device. Download a backup now and then, and after switching phones or clearing browser data — there's no cloud copy otherwise.
       </div>
+      <div style={{ fontSize: 10.5, color: COLORS.textFaint, marginTop: 8 }}>Build 4</div>
     </div>
   );
 }
@@ -4641,7 +4653,7 @@ root.render(<ErrorBoundary><GymTracker /></ErrorBoundary>);
 <script>
   if ("serviceWorker" in navigator && window.isSecureContext && location.protocol !== "file:") {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("sw.js").catch(() => {});
+      navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(() => {});
     });
   }
 </script>

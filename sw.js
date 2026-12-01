@@ -1,6 +1,6 @@
-const CACHE = "iron-log-v3";
+const CACHE = "iron-log-v4";
 const ASSETS = [
-  "./", "./index.html", "./planner.js", "./manifest.json", "./icon-192.png", "./icon-512.png",
+  "./index.html", "./planner.js?v=4", "./manifest.json", "./icon-192.png", "./icon-512.png",
   "./vendor/react.production.min.js",
   "./vendor/react-dom.production.min.js",
   "./vendor/babel.min.js",
@@ -16,31 +16,40 @@ const ASSETS = [
 ];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
-  self.skipWaiting();
+  e.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    // Fetch the full release before activating, even if the HTTP cache has an older shell.
+    await cache.addAll(ASSETS.map((path) => new Request(path, { cache: "reload" })));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", (e) => {
-  e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith("iron-log-") && k !== CACHE).map((k) => caches.delete(k))))
-  );
-  self.clients.claim();
+  e.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((key) => key.startsWith("iron-log-") && key !== CACHE).map((key) => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener("fetch", (e) => {
-  if (e.request.method !== "GET") return;
-  e.respondWith(
-    caches.match(e.request).then((cached) => {
-      const network = fetch(e.request)
-        .then((res) => {
-          if (res && res.status === 200) {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(e.request, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || network;
-    })
-  );
+  const { request } = e;
+  if (request.method !== "GET" || !request.url.startsWith(self.registration.scope)) return;
+  const index = new URL("./index.html", self.registration.scope).href;
+  if (request.mode === "navigate" && [self.registration.scope, index].includes(request.url.split("?")[0])) {
+    e.respondWith((async () => {
+      try {
+        const response = await fetch(request, { cache: "no-cache" });
+        if (response.status < 500) return response;
+      } catch {
+        // Offline launches use the complete shell from the last installed release.
+      }
+      return (await caches.open(CACHE)).match(index);
+    })());
+    return;
+  }
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    return (await cache.match(request)) || fetch(request);
+  })());
 });
