@@ -84,6 +84,33 @@
   .iron .quick-set-summary dd {margin:0;font-size:13px;font-weight:600}
   .iron .quick-set input {font-size:16px}
   .iron .log-set,.iron .undo-set {min-height:44px}
+  .manual-target {margin-bottom:12px;padding:10px}
+  .manual-target .irow {align-items:center;justify-content:space-between}
+  .manual-target button {min-height:44px}
+  .app-header {position:sticky;top:0;z-index:10;height:61px;padding:8px 20px;background:var(--app-bg);border-bottom:1px solid var(--scrollbar-thumb)}
+  .app-nav {position:sticky;top:61px;z-index:9;background:var(--app-bg);border-bottom:1px solid var(--scrollbar-thumb)}
+  .nav-main {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));max-width:900px;margin:auto}
+  .nav-more {display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:6px;max-width:900px;margin:auto;padding:8px 12px}
+  .app-nav button {min-height:44px;display:flex;align-items:center;justify-content:center;gap:5px;border:0;border-bottom:2px solid transparent;background:none;color:inherit;font:600 13px 'Inter',sans-serif;cursor:pointer}
+  .app-nav button[aria-current="page"],.app-nav button[data-active="true"] {border-bottom-color:var(--nav-accent)}
+  .nav-more button {border:1px solid var(--scrollbar-thumb);border-radius:7px}
+  .nav-main svg {flex-shrink:0}
+  .workout-actions button,.workout-actions select {min-height:44px}
+  .iron .up-next {text-align:left;display:grid;gap:4px;padding:10px;min-height:44px}
+  .iron .up-next span {font-size:13px}
+  .iron .exercise-list {display:grid;gap:6px;margin-top:8px}
+  .exercise-list button {text-align:left}
+  .current-exercise {scroll-margin-top:116px}
+  .iron.muscle-coverage {padding:12px 16px}
+  .muscle-coverage summary {min-height:30px;padding-block:5px;font-weight:600}
+  .muscle-coverage table {width:100%;border-collapse:collapse;font-size:13px}
+  .muscle-coverage th,.muscle-coverage td {text-align:left;padding:7px 4px;border-bottom:1px solid var(--scrollbar-thumb)}
+  .muscle-coverage td small {display:block;font-size:11px}
+  .coverage-tags .tag-choice {display:flex;align-items:center;min-height:36px}
+  .iron.tag-suggestions {margin:4px 0 10px;min-width:0}
+  .tag-suggestions select {min-height:44px;font-size:16px}
+  .tag-suggestions button {min-height:44px}
+  .tag-suggestions a {color:inherit}
   .iron .iline {display:grid;gap:8px;border-top:1px solid var(--scrollbar-thumb);padding-block:12px 4px}
   .iron .irow,.iron .setlist {display:flex;align-items:end;flex-wrap:wrap;gap:7px}
   .iron .irow label {flex:1;min-width:58px}.iron .setlist span {font:12px 'IBM Plex Mono',monospace;padding:5px;background:var(--app-bg);border-radius:4px}
@@ -93,7 +120,9 @@
 <body>
 <div id="root"></div>
 
-<script src="planner.js?v=5"></script>
+<script src="planner.js?v=10"></script>
+<script src="coverage.js?v=10"></script>
+<script src="exercise-catalogue.js?v=10"></script>
 <script src="vendor/react.production.min.js"></script>
 <script src="vendor/react-dom.production.min.js"></script>
 <script src="vendor/babel.min.js"></script>
@@ -308,11 +337,11 @@ function Pencil({ size, color = "currentColor", style }) {
 // ================= TOKENS =================
 const DARK_PALETTE = {
   bg: "#18181B", surface: "#212124", surfaceRaised: "#28282C", line: "#38383D",
-  text: "#F2F0EA", textMuted: "#8E8E93", textFaint: "#5A5A5F",
+  text: "#F2F0EA", textMuted: "#A8A8AD", textFaint: "#8E8E93",
 };
 const LIGHT_PALETTE = {
   bg: "#F7F6F3", surface: "#FFFFFF", surfaceRaised: "#EFEEEA", line: "#E1DFD9",
-  text: "#1C1C1E", textMuted: "#6B6A66", textFaint: "#9C9A94",
+  text: "#1C1C1E", textMuted: "#565550", textFaint: "#6B6A66",
 };
 // COLORS is intentionally a single mutable object (not reassigned) so every component — which
 // reads COLORS.xxx directly rather than via context — picks up new values the next time it
@@ -347,17 +376,25 @@ function applyTheme(themeName) {
 }
 const CATEGORIES = Object.keys(CATEGORY_COLORS);
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const REST_DAY = "rest-day";
+function scheduleChoice(weekPlan, day, routines) {
+  const choice = weekPlan[day];
+  // Older builds recorded an explicitly cleared day as an empty string.
+  if (choice === "" || choice === REST_DAY) return REST_DAY;
+  return routines.some((routine) => routine.id === choice) ? choice : "";
+}
 
 // ================= MUSCLE TAXONOMY =================
 const MUSCLE_GROUPS = {
   Push: ["Chest", "Shoulders", "Triceps"],
   Pull: ["Back", "Biceps", "Traps"],
-  Legs: ["Quads", "Hamstrings", "Glutes", "Calves"],
+  Legs: ["Quads", "Hamstrings", "Glutes", "Calves", "Adductors"],
   Core: ["Abs", "Obliques"],
   Other: ["Cardio", "Full Body", "Other"],
 };
 const MUSCLE_LIST = Object.entries(MUSCLE_GROUPS).flatMap(([cat, muscles]) => muscles.map((m) => ({ muscle: m, category: cat })));
 const MUSCLE_TO_CATEGORY = Object.fromEntries(MUSCLE_LIST.map((m) => [m.muscle, m.category]));
+const COVERAGE_MUSCLES = MUSCLE_LIST.filter(({ category }) => category !== "Other").map(({ muscle }) => muscle);
 
 // WCAG relative luminance / contrast, used to pick legible text color on top of whichever
 // category or cardio color is behind it — some colors (bright amber, for instance) read fine
@@ -816,7 +853,7 @@ function saveJSON(key, value) {
 function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const n = v / p; const step = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10; return step * p; }
 
 function SimpleLineChart({ data, xKey, lines, unit = "", height = 260 }) {
-  const W = 640, H = height, padL = 46, padR = 16, padT = 14, padB = 28;
+  const W = 480, H = height, padL = 60, padR = 34, padT = 16, padB = 30;
   const plotW = W - padL - padR, plotH = H - padT - padB;
   if (!data.length) return null;
   let allVals = [];
@@ -828,7 +865,7 @@ function SimpleLineChart({ data, xKey, lines, unit = "", height = 260 }) {
   const xFor = (i) => padL + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW);
   const yFor = (v) => padT + (1 - (v - min) / (max - min)) * plotH;
   const gridLines = 4;
-  const showEvery = Math.max(1, Math.ceil(data.length / 7));
+  const showEvery = Math.max(1, Math.ceil(data.length / 5));
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto", display: "block" }}>
@@ -838,12 +875,12 @@ function SimpleLineChart({ data, xKey, lines, unit = "", height = 260 }) {
         return (
           <g key={i}>
             <line x1={padL} y1={y} x2={W - padR} y2={y} stroke={COLORS.line} strokeDasharray="3 3" />
-            <text x={padL - 8} y={y + 3} fontSize="10" fill={COLORS.textFaint} textAnchor="end" fontFamily="IBM Plex Mono, monospace">{fmt(v)}{unit}</text>
+            <text x={padL - 8} y={y + 4} fontSize="14" fill={COLORS.textMuted} textAnchor="end" fontFamily="IBM Plex Mono, monospace">{fmt(v)}{unit}</text>
           </g>
         );
       })}
-      {data.map((d, i) => (i % showEvery === 0 || i === data.length - 1) && (
-        <text key={i} x={xFor(i)} y={H - 8} fontSize="10" fill={COLORS.textFaint} textAnchor="middle" fontFamily="IBM Plex Mono, monospace">{d[xKey]}</text>
+      {data.map((d, i) => ((i % showEvery === 0 && i < data.length - showEvery) || i === data.length - 1) && (
+        <text key={i} x={xFor(i)} y={H - 8} fontSize="14" fill={COLORS.textMuted} textAnchor="middle" fontFamily="IBM Plex Mono, monospace">{d[xKey]}</text>
       ))}
       {lines.map((ln) => {
         const pts = data.map((d, i) => `${xFor(i)},${yFor(d[ln.dataKey])}`).join(" ");
@@ -863,7 +900,7 @@ function SimpleLineChart({ data, xKey, lines, unit = "", height = 260 }) {
 }
 
 function SimpleStackedBarChart({ data, xKey, series, unit = "", height = 260 }) {
-  const W = 640, H = height, padL = 46, padR = 16, padT = 14, padB = 28;
+  const W = 480, H = height, padL = 60, padR = 24, padT = 16, padB = 30;
   const plotW = W - padL - padR, plotH = H - padT - padB;
   if (!data.length) return null;
   const totals = data.map((d) => series.reduce((s, ser) => s + (d[ser.dataKey] || 0), 0));
@@ -872,6 +909,7 @@ function SimpleStackedBarChart({ data, xKey, series, unit = "", height = 260 }) 
   const gap = 0.35;
   const bw = (plotW / data.length) * (1 - gap);
   const gridLines = 4;
+  const showEvery = Math.max(1, Math.ceil(data.length / 5));
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto", display: "block" }}>
@@ -881,7 +919,7 @@ function SimpleStackedBarChart({ data, xKey, series, unit = "", height = 260 }) 
         return (
           <g key={i}>
             <line x1={padL} y1={y} x2={W - padR} y2={y} stroke={COLORS.line} strokeDasharray="3 3" />
-            <text x={padL - 8} y={y + 3} fontSize="10" fill={COLORS.textFaint} textAnchor="end" fontFamily="IBM Plex Mono, monospace">{Math.round(v)}</text>
+            <text x={padL - 8} y={y + 4} fontSize="14" fill={COLORS.textMuted} textAnchor="end" fontFamily="IBM Plex Mono, monospace">{Math.round(v)}</text>
           </g>
         );
       })}
@@ -901,7 +939,9 @@ function SimpleStackedBarChart({ data, xKey, series, unit = "", height = 260 }) 
                 </rect>
               );
             })}
-            <text x={cx} y={H - 8} fontSize="9.5" fill={COLORS.textFaint} textAnchor="middle" fontFamily="IBM Plex Mono, monospace">{d[xKey]}</text>
+            {((i % showEvery === 0 && i < data.length - showEvery) || i === data.length - 1) && (
+              <text x={cx} y={H - 8} fontSize="14" fill={COLORS.textMuted} textAnchor="middle" fontFamily="IBM Plex Mono, monospace">{d[xKey]}</text>
+            )}
           </g>
         );
       })}
@@ -1019,6 +1059,7 @@ function GymTracker() {
   const [profile, setProfile] = useState({ heightCm: 175, age: 30, sex: "male", activityLevel: "moderate", goal: "maintain" });
   const [loaded, setLoaded] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const [theme, setThemeState] = useState(() => {
     const initial = (typeof window !== "undefined" && window.__ironLogInitialTheme) || "dark";
     applyTheme(initial);
@@ -1057,14 +1098,23 @@ function GymTracker() {
   }, []);
 
   const changeUnit = useCallback((u) => { setUnit(u); saveJSON("unit_pref", u); }, []);
-  const addExercise = useCallback((name, muscle, loadType, gear = {}, familyId) => {
+  const addExercise = useCallback((name, muscle, loadType, gear = {}, familyId, secondaryMuscles) => {
     const ex = { id: genId(), name, muscle, gear, familyId, loadType: LOAD_TYPES.includes(loadType) ? loadType : "total" };
+    if (Array.isArray(secondaryMuscles)) ex.secondaryMuscles = secondaryMuscles;
     setExercises((prev) => { const next = [...prev, ex]; saveJSON("exercises", next); return next; });
     return ex.id;
   }, []);
   const updateExercise = useCallback((id, updates) => {
     setExercises((prev) => { const next = prev.map((e) => (e.id === id ? { ...e, ...updates } : e)); saveJSON("exercises", next); return next; });
   }, []);
+  function applyMuscleTags(updates) {
+    const next = exercises.map((exercise) => updates.has(exercise.id)
+      ? { ...exercise, ...updates.get(exercise.id) }
+      : exercise);
+    if (!saveJSON("exercises", next)) return false;
+    setExercises(next);
+    return true;
+  }
   const deleteExercise = useCallback((id) => {
     setExercises((prev) => { const next = prev.filter((e) => e.id !== id); saveJSON("exercises", next); return next; });
     setRoutines((prev) => {
@@ -1097,6 +1147,11 @@ function GymTracker() {
     const session = IronPlanner.plan(r, exercises, entries, sessions, weekPlan, date, genId());
     if (storeSessions([...sessions, session])) goToTab("log");
   }
+  function startCustom(date) {
+    if (active) return;
+    const session = { id: genId(), mode: "custom", name: "Custom workout", date, items: [] };
+    storeSessions([...sessions, session]);
+  }
   function finish() {
     const worked = entries.some((e) => e.sessionId === active.id && e.kind === "working");
     if (
@@ -1114,7 +1169,24 @@ function GymTracker() {
     if (worked) storeActive({ ...active, finished: true });
     else storeSessions(sessions.filter((s) => s.id !== active.id));
   }
+  function finishCustom() {
+    if (entries.some((entry) => entry.sessionId === active.id)) {
+      storeActive({ ...active, finished: true });
+    } else {
+      storeSessions(sessions.filter((session) => session.id !== active.id));
+    }
+  }
   function workoutPanel(date) {
+    if (active?.mode === "custom") {
+      const sets = entries.filter((entry) => entry.sessionId === active.id).length;
+      return (
+        <div className="iron ibox workout-actions">
+          <h3>Custom workout</h3>
+          <small>{active.date} · {sets} {sets === 1 ? "set" : "sets"} logged</small>
+          <button onClick={finishCustom}>{sets ? "Finish custom workout" : "Discard custom workout"}</button>
+        </div>
+      );
+    }
     if (active) {
       const r = routines.find((r) => r.id === active.routineId);
       return (
@@ -1168,28 +1240,18 @@ function GymTracker() {
         />
       );
     }
-    const last = sessions
-      .filter((s) => s.finished && s.date <= date)
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .pop();
-    const scheduled = routines.find((r) => r.id === weekPlan[dayNameFromDateStr(date)]);
-    const suggested =
-      scheduled || routines[(routines.findIndex((r) => r.id === last?.routineId) + 1) % routines.length];
+    const choice = scheduleChoice(weekPlan, dayNameFromDateStr(date), routines);
     return (
-      <div className="iron ibox">
-        {suggested ? (
-          <>
-            <strong>
-              {scheduled ? "Scheduled workout" : "Next in rotation"} · {suggested.name}
-            </strong>
-            <button className="primary" onClick={() => start(suggested, date)}>
-              Plan my session
-            </button>
-          </>
-        ) : null}
-        <button onClick={() => goToTab("routines")}>
-          {suggested ? "Choose another routine" : "Create a routine"}
-        </button>
+      <WorkoutChoice
+        key={date + ":" + choice}
+        {...{ date, choice, routines, start, startCustom }}
+        openRoutines={() => goToTab("routines")}
+      />
+    );
+  }
+  function workoutHistory() {
+    return (
+      <div className="iron">
         {sessions.some((s) => s.finished) && (
           <details>
             <summary>Workout history</summary>
@@ -1202,7 +1264,17 @@ function GymTracker() {
                   <summary>
                     {s.name} · {s.date}
                   </summary>
-                  {s.items.map((row, i) => {
+                  {s.mode === "custom" ? entries.filter((e) => e.sessionId === s.id).map((e) => {
+                    const ex = exMap[e.exerciseId] || { loadType: e.durationSec != null ? "timed" : "total" };
+                    return (
+                      <p key={e.id}>
+                        {ex.name || "Removed exercise"} · {setTargetText({
+                          load: e.addedPortionKg ?? e.weightKg,
+                          reps: e.durationSec ?? e.reps,
+                        }, ex, unit)}
+                      </p>
+                    );
+                  }) : s.items.map((row, i) => {
                     const format = (t) =>
                       (t.load == null ? "?" : displayLoad(t.load, unit)) +
                       unit +
@@ -1243,7 +1315,9 @@ function GymTracker() {
   const addBw = useCallback((entry) => { setBwEntries((prev) => { const next = [...prev, entry].sort((a, b) => a.date.localeCompare(b.date)); saveJSON("bodyweight_entries", next); return next; }); }, []);
   const deleteBw = useCallback((id) => { setBwEntries((prev) => { const next = prev.filter((e) => e.id !== id); saveJSON("bodyweight_entries", next); return next; }); }, []);
   const saveRoutines = useCallback((next) => { if (!saveJSON("routines", next)) return false; setRoutines(next); return true; }, []);
-  const saveWeekPlan = useCallback((next) => { setWeekPlan(next); saveJSON("week_plan", next); }, []);
+  const saveWeekPlan = useCallback((next) => {
+    if (saveJSON("week_plan", next)) setWeekPlan(next);
+  }, []);
   const saveProfile = useCallback((next) => { setProfile(next); saveJSON("profile", next); }, []);
   const addFood = useCallback((entry) => { setFoodEntries((prev) => { const next = [...prev, entry]; saveJSON("food_entries", next); return next; }); }, []);
   const addFavoriteFood = useCallback((fav) => {
@@ -1284,13 +1358,13 @@ function GymTracker() {
 
   const TABS = [
     { key: "log", label: "Log", icon: Dumbbell },
-    { key: "cardio", label: "Cardio", icon: Activity },
-    { key: "exercises", label: "Exercises", icon: Pencil },
     { key: "routines", label: "Routines", icon: ListChecks },
+    { key: "history", label: "History", icon: CalendarDays },
+    { key: "exercises", label: "Exercises", icon: Pencil },
+    { key: "cardio", label: "Cardio", icon: Activity },
     { key: "prshelf", label: "PR Shelf", icon: Trophy },
     { key: "progress", label: "Progress", icon: TrendingUp },
     { key: "volume", label: "Volume", icon: LayoutGrid },
-    { key: "history", label: "History", icon: CalendarDays },
     { key: "bodyweight", label: "Bodyweight", icon: Scale },
     { key: "nutrition", label: "Nutrition", icon: Flame },
   ];
@@ -1299,6 +1373,7 @@ function GymTracker() {
   const justNavigatedByClickRef = useRef(false);
   const currentPanelElRef = useRef(null);
   const goToTab = useCallback((key) => {
+    setShowMore(false);
     justNavigatedByClickRef.current = true;
     setTab((prevTab) => {
       const fromIdx = TABS.findIndex((t) => t.key === prevTab);
@@ -1318,14 +1393,6 @@ function GymTracker() {
       el.style.animation = `${slideDir === 1 ? "ironSlideRight" : "ironSlideLeft"} 180ms ease`;
     }
     justNavigatedByClickRef.current = false;
-  }, [tab]);
-
-  const tabBtnRefs = useRef({});
-  useEffect(() => {
-    const el = tabBtnRefs.current[tab];
-    if (el && typeof el.scrollIntoView === "function") {
-      el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-    }
   }, [tab]);
 
   // ---- swipe-to-change-tabs with a live drag-follow track ----
@@ -1464,7 +1531,8 @@ function GymTracker() {
 
   const renderTab = (key) => {
     if (key === "log") {
-      return <LogTab workoutPanel={workoutPanel} exercises={exercises} entries={entries} exMap={exMap} unit={unit} addExercise={addExercise} addEntry={addEntry} updateEntry={updateEntry} deleteEntry={deleteEntry} routines={routines} weekPlan={weekPlan} setTab={goToTab} bwEntries={bwEntries} />;
+      const custom = active?.mode === "custom" ? active : null;
+      return <LogTab key={custom?.id || "manual"} {...{ custom, active, sessions, workoutPanel, workoutHistory, exercises, entries, exMap, unit, addExercise, addEntry, updateEntry, deleteEntry, bwEntries }} />;
     }
     if (key === "cardio") {
       return <CardioTab cardioEntries={cardioEntries} unit={unit} addCardio={addCardio} updateCardio={updateCardio} deleteCardio={deleteCardio}
@@ -1472,7 +1540,7 @@ function GymTracker() {
         customSports={customSports} addCustomSport={addCustomSport} deleteCustomSport={deleteCustomSport} />;
     }
     if (key === "exercises") {
-      return <ExercisesTab unit={unit} exercises={exercises} entries={entries} addExercise={addExercise} updateExercise={updateExercise} deleteExercise={deleteExercise} />;
+      return <ExercisesTab {...{ unit, exercises, entries, addExercise, updateExercise, deleteExercise, applyMuscleTags }} />;
     }
     if (key === "routines") {
       return <RoutinesTab active={active} start={start} exercises={exercises} exMap={exMap} routines={routines} saveRoutines={saveRoutines} weekPlan={weekPlan} saveWeekPlan={saveWeekPlan} />;
@@ -1498,7 +1566,7 @@ function GymTracker() {
 
   return (
     <div style={{ background: COLORS.bg, color: COLORS.text, minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
-      <div className="flex items-center justify-between" style={{ padding: "18px 20px 14px", borderBottom: `1px solid ${COLORS.line}`, position: "sticky", top: 0, background: COLORS.bg, zIndex: 10 }}>
+      <div className="app-header flex items-center justify-between">
         <div className="flex items-center" style={{ gap: 10 }}>
           <div style={{ width: 30, height: 30, borderRadius: 7, background: CATEGORY_COLORS.Push, display: "flex", alignItems: "center", justifyContent: "center" }}>
             <Dumbbell size={16} color="#fff" style={{ strokeWidth: 2.5 }} />
@@ -1507,8 +1575,8 @@ function GymTracker() {
         </div>
         <div className="flex items-center" style={{ gap: 8 }}>
           <Segmented options={[{ value: "kg", label: "KG" }, { value: "lb", label: "LB" }]} value={unit} onChange={changeUnit} />
-          <button onClick={() => setShowSettings((s) => !s)}
-            style={{ padding: 8, borderRadius: 8, border: `1px solid ${COLORS.line}`, background: showSettings ? COLORS.surfaceRaised : "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <button aria-label="Settings" aria-expanded={showSettings} onClick={() => setShowSettings((s) => !s)}
+            style={{ width: 44, height: 44, borderRadius: 8, border: `1px solid ${COLORS.line}`, background: showSettings ? COLORS.surfaceRaised : "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
             <Settings size={16} color={COLORS.textMuted} />
           </button>
         </div>
@@ -1528,19 +1596,36 @@ function GymTracker() {
         </div>
       )}
 
-      <div className="flex" style={{ padding: "12px 16px 0", gap: 6, borderBottom: `1px solid ${COLORS.line}`, overflowX: "auto", position: "sticky", top: 65, background: COLORS.bg, zIndex: 9 }}>
-        {TABS.map((t) => {
-          const active = tab === t.key; const Icon = t.icon;
-          return (
-            <button key={t.key} ref={(el) => { tabBtnRefs.current[t.key] = el; }} onClick={() => goToTab(t.key)} className="flex items-center"
-              style={{ gap: 6, padding: "9px 14px", border: "none", background: "transparent", color: active ? COLORS.text : COLORS.textMuted,
-                borderBottom: active ? `2px solid ${CATEGORY_COLORS.Push}` : "2px solid transparent", fontFamily: "'IBM Plex Mono', monospace",
-                fontSize: 12.5, fontWeight: 600, letterSpacing: 0.6, cursor: "pointer", whiteSpace: "nowrap" }}>
-              <Icon size={14} />{t.label.toUpperCase()}
+      <nav aria-label="Main navigation" className="app-nav" style={{ "--nav-accent": CATEGORY_COLORS.Push }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && showMore) {
+            setShowMore(false);
+            event.currentTarget.querySelector("#nav-more-toggle").focus();
+          }
+        }}>
+        <div className="nav-main">
+          {TABS.slice(0, 3).map(({ key, label, icon: Icon }) => (
+            <button key={key} aria-current={tab === key ? "page" : undefined} onClick={() => goToTab(key)}>
+              <Icon size={14} />{label}
             </button>
-          );
-        })}
-      </div>
+          ))}
+          <button id="nav-more-toggle" aria-expanded={showMore} aria-controls="nav-more"
+            data-active={currentIdx >= 3} onClick={() => setShowMore(!showMore)}>
+            More
+          </button>
+        </div>
+        <div id="nav-more" className="nav-more" hidden={!showMore} style={showMore ? undefined : { display: "none" }}>
+          {TABS.slice(3).map(({ key, label, icon: Icon }) => (
+            <button key={key} aria-current={tab === key ? "page" : undefined}
+              onClick={() => {
+                document.getElementById("nav-more-toggle").focus();
+                goToTab(key);
+              }}>
+              <Icon size={14} />{label}
+            </button>
+          ))}
+        </div>
+      </nav>
 
       <div
         ref={swipeAreaRef}
@@ -1558,6 +1643,9 @@ function GymTracker() {
                 ref={key === tab ? currentPanelElRef : null}
                 style={{ width: "100%", flexShrink: 0, padding: 20 }}
               >
+                {TABS.findIndex((item) => item.key === key) >= 3 && (
+                  <h2 style={{ margin: "0 0 12px", fontSize: 20 }}>{TABS.find((item) => item.key === key).label}</h2>
+                )}
                 {renderTab(key)}
               </div>
             ))}
@@ -1568,16 +1656,108 @@ function GymTracker() {
   );
 }
 
+function WorkoutChoice({ date, choice, routines, start, startCustom, openRoutines }) {
+  const [choosing, setChoosing] = useState(false);
+  const [routineId, setRoutineId] = useState("");
+  const scheduled = routines.find((routine) => routine.id === choice);
+  const selected = routines.find((routine) => routine.id === routineId);
+  if (choice === REST_DAY) {
+    return <div className="iron ibox"><h3>Rest day</h3><p>You can still log individual sets below.</p></div>;
+  }
+  return (
+    <div className="iron ibox workout-actions">
+      <h3>{scheduled ? "Scheduled · " + scheduled.name : "What are you training?"}</h3>
+      {scheduled && !choosing && (
+        <button className="primary" onClick={() => start(scheduled, date)}>Plan my session</button>
+      )}
+      {choosing ? (
+        <>
+          <label>
+            Saved routine
+            <select aria-label="Saved routine" value={routineId} onChange={(event) => setRoutineId(event.target.value)}>
+              <option value="">Select a routine</option>
+              {routines.map((routine) => <option key={routine.id} value={routine.id}>{routine.name}</option>)}
+            </select>
+          </label>
+          <div className="irow">
+            <button className="primary" disabled={!selected} onClick={() => start(selected, date)}>Plan my session</button>
+            <button onClick={() => setChoosing(false)}>Cancel</button>
+          </div>
+        </>
+      ) : routines.length ? (
+        <button onClick={() => setChoosing(true)}>{scheduled ? "Choose another routine" : "Choose a saved routine"}</button>
+      ) : (
+        <button onClick={openRoutines}>Create a routine</button>
+      )}
+      <button className={!scheduled && !choosing ? "primary" : undefined} onClick={() => startCustom(date)}>Start custom workout</button>
+    </div>
+  );
+}
+
+function MuscleCoverage({ entries, exercises, sessions, date }) {
+  const [period, setPeriod] = useState("day");
+  const [expanded, setExpanded] = useState(false);
+  const dayLabel = date === todayStr() ? "Today" : date;
+  const start = period === "week" ? ymd(addDays(parseYmd(date), -6)) : date;
+  const result = useMemo(() => expanded
+    ? IronCoverage.summarise(entries, exercises, sessions, COVERAGE_MUSCLES, start, date)
+    : null, [expanded, entries, exercises, sessions, start, date]);
+  const trained = result?.muscles.filter((row) => row.directSets || row.supportingSets);
+  const missing = result?.muscles.filter((row) => !row.directSets).map((row) => row.muscle);
+  return (
+    <details className="iron ibox muscle-coverage" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary>Muscle coverage</summary>
+      {result && (
+        <>
+          <Segmented options={[
+            { value: "day", label: dayLabel },
+            { value: "week", label: "Last 7 days" },
+          ]} value={period} onChange={setPeriod} />
+          {period === "week" && <small>{start} to {date} · inclusive</small>}
+          <p><strong>{result.total}</strong> working {result.total === 1 ? "set" : "sets"}</p>
+          <small>Saved routines {result.sources.saved} · Custom workouts {result.sources.custom} · Manual logs {result.sources.manual}</small>
+          {trained.length > 0 && (
+            <table aria-label="Sets by muscle group">
+              <thead><tr><th scope="col">Muscle</th><th scope="col">Direct</th><th scope="col">Supporting</th></tr></thead>
+              <tbody>
+                {trained.map((row) => (
+                  <tr key={row.muscle}>
+                    <th scope="row">{row.muscle}</th>
+                    <td>{row.directSets}{period === "week" && row.directDays > 0 &&
+                      <small>{row.directDays} {row.directDays === 1 ? "day" : "days"}</small>}</td>
+                    <td>{row.supportingSets}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {period === "week" && result.total > result.untagged && missing.length > 0 && (
+            <p><strong>No direct work logged</strong><br />{missing.join(", ")}</p>
+          )}
+          {result.untagged > 0 && <p>{result.untagged} {result.untagged === 1 ? "set needs" : "sets need"} a specific primary muscle tag to count towards direct coverage.</p>}
+          <small>Coverage uses your exercise tags. Warm-ups and drop sets are excluded. Supporting sets are shown separately.</small>
+        </>
+      )}
+    </details>
+  );
+}
+
 // ================= LOG TAB =================
-function LogTab({ workoutPanel, exercises, entries, exMap, unit, addExercise, addEntry, updateEntry, deleteEntry, routines, weekPlan, setTab, bwEntries }) {
-  const [exerciseId, setExerciseId] = useState(exercises[0]?.id || "");
+function LogTab({ custom, active, sessions, workoutPanel, workoutHistory, exercises, entries, exMap, unit, addExercise, addEntry, updateEntry, deleteEntry, bwEntries }) {
+  const [exerciseId, setExerciseId] = useState(() => {
+    if (!custom) return exercises[0]?.id || "";
+    const last = entries.filter((entry) => entry.sessionId === custom.id).pop();
+    return exMap[last?.exerciseId]?.id || "";
+  });
   const [weight, setWeight] = useState(""); // full weight, OR "added" weight for bodyweight/timed
   const [reps, setReps] = useState("");
   const [duration, setDuration] = useState(""); // seconds, timed exercises only
-  const [date, setDate] = useState(todayStr());
+  const [logDate, setDate] = useState(todayStr());
+  const date = custom?.date || logDate;
   const [showAdd, setShowAdd] = useState(false);
   const [newName, setNewName] = useState("");
   const [newMuscle, setNewMuscle] = useState("Chest");
+  const [newSecondary, setNewSecondary] = useState([]);
   const [newLoadType, setNewLoadType] = useState("total");
   const [editingEntryId, setEditingEntryId] = useState(null);
   const [editExerciseId, setEditExerciseId] = useState("");
@@ -1586,16 +1766,21 @@ function LogTab({ workoutPanel, exercises, entries, exMap, unit, addExercise, ad
   const [editDuration, setEditDuration] = useState("");
   const [editDate, setEditDate] = useState("");
 
-  useEffect(() => { if (!exerciseId && exercises.length) setExerciseId(exercises[0].id); }, [exercises, exerciseId]);
+  useEffect(() => {
+    if (!custom && !exerciseId && exercises.length) setExerciseId(exercises[0].id);
+  }, [custom, exercises, exerciseId]);
 
   const currentEx = exMap[exerciseId];
   const exLoadType = currentEx?.loadType || "total";
+  const suggestedSet = useMemo(() => (
+    currentEx && date ? IronPlanner.suggestManualSet(currentEx, entries, exMap, date) : null
+  ), [currentEx, entries, exMap, date]);
   const bwLatestKg = latestBodyweightKg(bwEntries);
 
   const weightNum = parseFloat(weight);
   const repsNum = parseInt(reps, 10);
   const durationNum = parseFloat(duration);
-  const canSubmit = exerciseId && (
+  const canSubmit = date && currentEx && (
     exLoadType === "timed" ? durationNum > 0 :
     exLoadType === "bodyweight" ? repsNum > 0 :
     (currentEx?.gear?.assisted ? weight!=="" && weightNum>=0 : weightNum > 0) && repsNum > 0
@@ -1604,22 +1789,33 @@ function LogTab({ workoutPanel, exercises, entries, exMap, unit, addExercise, ad
   const submit = () => {
     if (!canSubmit) return;
     const addedKg = weightNum > 0 ? (unit === "kg" ? weightNum : lbToKg(weightNum)) : 0;
+    const entry = { id: genId(), exerciseId, date };
+    if (custom) entry.sessionId = custom.id;
     if (exLoadType === "timed") {
-      addEntry({ id: genId(), exerciseId, date, weightKg: addedKg, reps: null, durationSec: durationNum });
-      setWeight(""); setDuration("");
+      Object.assign(entry, { weightKg: addedKg, reps: null, durationSec: durationNum });
     } else if (exLoadType === "bodyweight") {
-      addEntry({ id: genId(), exerciseId, date, weightKg: bwLatestKg + addedKg, reps: repsNum, bodyweightPortionKg: bwLatestKg, addedPortionKg: addedKg });
-      setWeight(""); setReps("");
+      Object.assign(entry, { weightKg: bwLatestKg + addedKg, reps: repsNum, bodyweightPortionKg: bwLatestKg, addedPortionKg: addedKg });
     } else {
       const weightKg = unit === "kg" ? weightNum : lbToKg(weightNum);
-      addEntry({ id: genId(), exerciseId, date, weightKg, reps: repsNum });
-      setWeight(""); setReps("");
+      Object.assign(entry, { weightKg, reps: repsNum });
     }
+    if (!addEntry(entry)) return;
+    setWeight("");
+    setReps("");
+    setDuration("");
+  };
+  const chooseExercise = (id) => {
+    setExerciseId(id);
+    setWeight("");
+    setReps("");
+    setDuration("");
   };
   const handleAddExercise = () => {
     if (!newName.trim()) return;
-    const id = addExercise(newName.trim(), newMuscle, newLoadType);
-    setExerciseId(id); setNewName(""); setShowAdd(false);
+    const id = addExercise(newName.trim(), newMuscle, newLoadType, {}, undefined,
+      newSecondary.filter((tag) => tag !== newMuscle));
+    chooseExercise(id); setNewName(""); setShowAdd(false);
+    setNewSecondary([]);
   };
 
   const startEditEntry = (e) => {
@@ -1666,14 +1862,17 @@ function LogTab({ workoutPanel, exercises, entries, exMap, unit, addExercise, ad
     setEditingEntryId(null);
   };
 
-  const todaysEntries = entries.filter((e) => e.date === date).sort((a, b) => (a.id < b.id ? 1 : -1));
+  const todaysEntries = entries
+    .filter((e) => custom ? e.sessionId === custom.id : e.date === date)
+    .sort((a, b) => (a.id < b.id ? 1 : -1));
   const cat = categoryOf(exMap[exerciseId]);
   const lastSession = exerciseId && exLoadType !== "timed" ? getLastSession(entries, exerciseId, date, unit) : null;
   const isPerSide = exLoadType === "perSide";
 
   return (
     <div className="flex flex-col" style={{ gap: 20 }}>
-      {workoutPanel(date)}
+      {workoutPanel(date || todayStr())}
+      <MuscleCoverage date={active?.date || date || todayStr()} {...{ entries, exercises, sessions }} />
 
       <div className="flex" style={{ gap: 20, flexWrap: "wrap" }}>
         <div style={{ flex: "1 1 280px", background: COLORS.surface, border: `1px solid ${COLORS.line}`, borderRadius: 10, padding: 16 }}>
@@ -1684,10 +1883,15 @@ function LogTab({ workoutPanel, exercises, entries, exMap, unit, addExercise, ad
           {showAdd && (
             <div style={{ marginBottom: 14, padding: 12, background: COLORS.surfaceRaised, borderRadius: 8, border: `1px solid ${COLORS.line}` }}>
               <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Exercise name" style={{ width: "100%", padding: "8px 10px", borderRadius: 6, border: `1px solid ${COLORS.line}`, background: COLORS.surface, color: COLORS.text, fontSize: 13, marginBottom: 8 }} />
-              <label style={{ fontSize: 10.5, color: COLORS.textMuted }}>Main muscle worked</label>
-              <select value={newMuscle} onChange={(e) => setNewMuscle(e.target.value)} style={{ width: "100%", padding: "7px 9px", marginTop: 4, marginBottom: 8, borderRadius: 6, border: `1px solid ${COLORS.line}`, background: COLORS.surface, color: COLORS.text, fontSize: 12.5 }}>
+              <MuscleTagSuggestions key={newName} name={newName} exercises={exercises} onUse={(primary, supporting) => {
+                setNewMuscle(primary);
+                setNewSecondary(supporting);
+              }} />
+              <label htmlFor="log-new-muscle" style={{ fontSize: 10.5, color: COLORS.textMuted }}>Main muscle worked</label>
+              <select id="log-new-muscle" value={newMuscle} onChange={(e) => setNewMuscle(e.target.value)} style={{ width: "100%", padding: "7px 9px", marginTop: 4, marginBottom: 8, borderRadius: 6, border: `1px solid ${COLORS.line}`, background: COLORS.surface, color: COLORS.text, fontSize: 12.5 }}>
                 {CATEGORIES.map((c) => (<optgroup key={c} label={c}>{MUSCLE_GROUPS[c].map((m) => <option key={m} value={m}>{m}</option>)}</optgroup>))}
               </select>
+              <SupportingMusclePicker primary={newMuscle} value={newSecondary} onChange={setNewSecondary} />
               <label style={{ fontSize: 10.5, color: COLORS.textMuted }}>Load Type</label>
               <div style={{ marginTop: 4 }}>
                 <LoadTypePicker value={newLoadType} onChange={setNewLoadType} />
@@ -1695,10 +1899,31 @@ function LogTab({ workoutPanel, exercises, entries, exMap, unit, addExercise, ad
               <button onClick={handleAddExercise} style={{ marginTop: 10, width: "100%", padding: "8px 0", borderRadius: 6, border: "none", background: COLORS.text, color: COLORS.bg, fontWeight: 600, fontSize: 12.5, cursor: "pointer" }}>Add exercise</button>
             </div>
           )}
-          <label style={{ fontSize: 11, color: COLORS.textMuted }}>Exercise</label>
-          <select value={exerciseId} onChange={(e) => setExerciseId(e.target.value)} style={{ width: "100%", padding: "9px 10px", marginTop: 5, marginBottom: 12, borderRadius: 7, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 13.5 }}>
+          <label htmlFor="log-exercise" style={{ fontSize: 11, color: COLORS.textMuted }}>Exercise</label>
+          <select id="log-exercise" value={exerciseId} onChange={(e) => chooseExercise(e.target.value)} style={{ width: "100%", padding: "9px 10px", marginTop: 5, marginBottom: 12, borderRadius: 7, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 16 }}>
+            {custom && <option value="">Select an exercise</option>}
             {CATEGORIES.map((c) => (<optgroup key={c} label={c}>{exercises.filter((e) => categoryOf(e) === c).map((e) => (<option key={e.id} value={e.id}>{e.name} · {e.muscle}</option>))}</optgroup>))}
           </select>
+          {suggestedSet && (
+            <div className="manual-target iron ibox">
+              <div className="irow">
+                <div>
+                  <small>Suggested next set</small>
+                  <div aria-live="polite"><strong>{setTargetText(suggestedSet, currentEx, unit)}</strong></div>
+                </div>
+                <button
+                  onClick={() => {
+                    setWeight(String(displayLoad(suggestedSet.load, unit)));
+                    if (isTimed(currentEx)) setDuration(String(suggestedSet.reps));
+                    else setReps(String(suggestedSet.reps));
+                  }}
+                >
+                  Use target
+                </button>
+              </div>
+              <small>{suggestedSet.reason}</small>
+            </div>
+          )}
           {lastSession && (
             <div style={{ marginBottom: 12, padding: "8px 10px", background: COLORS.surfaceRaised, borderRadius: 7, border: `1px solid ${COLORS.line}` }}>
               <div style={{ fontSize: 10, color: COLORS.textFaint, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: 0.4, marginBottom: 3 }}>LAST TIME · {lastSession.date}</div>
@@ -1741,8 +1966,12 @@ function LogTab({ workoutPanel, exercises, entries, exMap, unit, addExercise, ad
               </div>
             </div>
           )}
-          <label style={{ fontSize: 11, color: COLORS.textMuted }}>Date</label>
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ width: "100%", padding: "8px 10px", marginTop: 5, marginBottom: 14, borderRadius: 7, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 13 }} />
+          {!custom && (
+            <>
+              <label htmlFor="log-date" style={{ fontSize: 11, color: COLORS.textMuted }}>Date</label>
+              <input id="log-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ width: "100%", padding: "8px 10px", marginTop: 5, marginBottom: 14, borderRadius: 7, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 13 }} />
+            </>
+          )}
           <button onClick={submit} disabled={!canSubmit} style={{ width: "100%", padding: "11px 0", borderRadius: 8, border: "none", background: canSubmit ? CATEGORY_COLORS[cat] : COLORS.line, color: canSubmit ? contrastTextColor(CATEGORY_COLORS[cat]) : COLORS.textFaint, fontWeight: 700, fontSize: 13.5, letterSpacing: 0.4, cursor: canSubmit ? "pointer" : "not-allowed" }}>LOG SET</button>
         </div>
 
@@ -1795,7 +2024,9 @@ function LogTab({ workoutPanel, exercises, entries, exMap, unit, addExercise, ad
       </div>
 
       <div>
-        <div style={{ fontSize: 12, color: COLORS.textMuted, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: 0.5, marginBottom: 10 }}>SETS · {date === todayStr() ? "TODAY" : date}</div>
+        <div style={{ fontSize: 12, color: COLORS.textMuted, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: 0.5, marginBottom: 10 }}>
+          {custom ? "WORKOUT SETS" : "SETS · " + (date === todayStr() ? "TODAY" : date)}
+        </div>
         {todaysEntries.length === 0 ? (
           <div style={{ color: COLORS.textFaint, fontSize: 13, padding: "10px 2px" }}>No sets logged for this date yet.</div>
         ) : (
@@ -1821,7 +2052,7 @@ function LogTab({ workoutPanel, exercises, entries, exMap, unit, addExercise, ad
                               style={{ flex: 1, padding: "7px 9px", borderRadius: 6, border: `1px solid ${COLORS.line}`, background: COLORS.surface, color: COLORS.text, fontSize: 13, fontFamily: "'IBM Plex Mono', monospace" }} />
                             <input type="number" inputMode="decimal" value={editWeight} onChange={(ev) => setEditWeight(ev.target.value)} placeholder={`Added (${unit})`}
                               style={{ flex: 1, padding: "7px 9px", borderRadius: 6, border: `1px solid ${COLORS.line}`, background: COLORS.surface, color: COLORS.text, fontSize: 13, fontFamily: "'IBM Plex Mono', monospace" }} />
-                            <input type="date" value={editDate} onChange={(ev) => setEditDate(ev.target.value)}
+                            <input type="date" value={editDate} disabled={Boolean(e.sessionId && !e.routineId)} onChange={(ev) => setEditDate(ev.target.value)}
                               style={{ flex: 1, padding: "7px 9px", borderRadius: 6, border: `1px solid ${COLORS.line}`, background: COLORS.surface, color: COLORS.text, fontSize: 12 }} />
                           </div>
                         );
@@ -1832,7 +2063,7 @@ function LogTab({ workoutPanel, exercises, entries, exMap, unit, addExercise, ad
                             style={{ flex: 1, padding: "7px 9px", borderRadius: 6, border: `1px solid ${COLORS.line}`, background: COLORS.surface, color: COLORS.text, fontSize: 13, fontFamily: "'IBM Plex Mono', monospace" }} />
                           <input type="number" inputMode="numeric" value={editReps} onChange={(ev) => setEditReps(ev.target.value)} placeholder="Reps"
                             style={{ flex: 1, padding: "7px 9px", borderRadius: 6, border: `1px solid ${COLORS.line}`, background: COLORS.surface, color: COLORS.text, fontSize: 13, fontFamily: "'IBM Plex Mono', monospace" }} />
-                          <input type="date" value={editDate} onChange={(ev) => setEditDate(ev.target.value)}
+                          <input type="date" value={editDate} disabled={Boolean(e.sessionId && !e.routineId)} onChange={(ev) => setEditDate(ev.target.value)}
                             style={{ flex: 1, padding: "7px 9px", borderRadius: 6, border: `1px solid ${COLORS.line}`, background: COLORS.surface, color: COLORS.text, fontSize: 12 }} />
                         </div>
                       );
@@ -1869,8 +2100,8 @@ function LogTab({ workoutPanel, exercises, entries, exMap, unit, addExercise, ad
                           ? `${fmt(w)}${unit}${e.addedPortionKg > 0 ? ` (bw+${fmt(unit === "kg" ? e.addedPortionKg : kgToLb(e.addedPortionKg))}${unit})` : " (bw)"} × ${e.reps}`
                           : `${fmt(w)}${unit}${ex?.loadType === "perSide" ? "/side" : ""} × ${e.reps}`}
                     </span>
-                    <button onClick={() => startEditEntry(e)} style={{ background: "none", border: "none", color: COLORS.textFaint, cursor: "pointer" }}><Pencil size={13} /></button>
-                    <button onClick={() => deleteEntry(e.id)} style={{ background: "none", border: "none", color: COLORS.textFaint, cursor: "pointer" }}><Trash2 size={14} /></button>
+                    <button aria-label="Edit set" onClick={() => startEditEntry(e)} style={{ background: "none", border: "none", color: COLORS.textFaint, cursor: "pointer" }}><Pencil size={13} /></button>
+                    <button aria-label="Delete set" onClick={() => deleteEntry(e.id)} style={{ background: "none", border: "none", color: COLORS.textFaint, cursor: "pointer" }}><Trash2 size={14} /></button>
                   </div>
                 </div>
               );
@@ -1878,6 +2109,7 @@ function LogTab({ workoutPanel, exercises, entries, exMap, unit, addExercise, ad
           </div>
         )}
       </div>
+      {workoutHistory()}
     </div>
   );
 }
@@ -2124,10 +2356,17 @@ function RoutinesTab({
             <label key={d}>
               {d}
               <select
-                value={weekPlan[d] || ""}
-                onChange={(e) => saveWeekPlan({ ...weekPlan, [d]: e.target.value })}
+                aria-label={d}
+                value={scheduleChoice(weekPlan, d, routines)}
+                onChange={(e) => {
+                  const next = { ...weekPlan };
+                  if (e.target.value) next[d] = e.target.value;
+                  else delete next[d];
+                  saveWeekPlan(next);
+                }}
               >
-                <option value="">Rest day</option>
+                <option value="">Unspecified</option>
+                <option value={REST_DAY}>Rest day</option>
                 {routines.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.name}
@@ -2248,15 +2487,57 @@ function PlannedWorkout({
   const used = entries.filter((e) => e.sessionId === session.id);
   const latest = used[used.length - 1];
   const [feedback, setFeedback] = useState("");
+  const [focusedSlot, setFocusedSlot] = useState(null);
+  const currentExerciseRef = useRef(null);
+  const rows = session.items.map((row, slot) => {
+    const ex = exercises.find((exercise) => exercise.id === row.exerciseId);
+    const recorded = used.filter((entry) => entry.slot === slot);
+    const index = row.targets.findIndex((_, i) => !recorded.some((entry) => entry.setIndex === i));
+    // An unset load follows the first earlier working set with the same role.
+    const starter = index >= 0 && recorded.find((entry) =>
+      entry.kind === "working" && entry.setIndex < index && entry.role === row.targets[index].role
+    );
+    const inheritedLoad = isBodyweight(ex) ? starter?.addedPortionKg : starter?.weightKg;
+    const target = index >= 0
+      ? { ...row.targets[index], load: row.targets[index].load ?? inheritedLoad ?? null }
+      : null;
+    return { row, ex, slot, recorded, index, target };
+  });
+  const pending = rows.filter(({ row, ex, target }) => !row.skipped && ex && target);
+  const current = rows[focusedSlot] || pending[0];
+  const next = pending.find(({ slot }) => slot > current?.slot) ??
+    pending.find(({ slot }) => slot !== current?.slot);
+  const canLog = current?.ex && current.target && !current.row.skipped;
+  function showExercise(slot) {
+    setFocusedSlot(slot);
+    requestAnimationFrame(() => {
+      currentExerciseRef.current?.focus({ preventScroll: true });
+      currentExerciseRef.current?.scrollIntoView({ block: "start" });
+    });
+  }
   function undo() {
-    if (deleteEntry(latest.id)) setFeedback("Last set removed.");
+    if (deleteEntry(latest.id)) {
+      setFocusedSlot(latest.slot);
+      setFeedback("Last set removed.");
+    }
   }
   function change(n, patch) {
-    saveSession({
+    return saveSession({
       ...session,
       items: session.items.map((row, i) => (i === n ? { ...row, ...patch } : row)),
     });
   }
+  const sessionControls = (
+    <>
+      {latest && <button className="undo-set" onClick={undo}>Undo last set</button>}
+      {next && (
+        <button className="up-next" onClick={() => showExercise(next.slot)}>
+          <strong>Up next · {next.row.name}</strong>
+          <span>Set {next.index + 1} of {next.row.targets.length} · {setTargetText(next.target, next.ex, unit)}</span>
+        </button>
+      )}
+    </>
+  );
   return (
     <div className="iron ibox">
       <h3>{session.name}</h3>
@@ -2273,23 +2554,9 @@ function PlannedWorkout({
           {!used.length && <button onClick={rebuild}>I trained elsewhere</button>}
         </p>
       )}
-      {session.items.map((row, n) => {
-        const ex = exercises.find((e) => e.id === row.exerciseId);
-        const recorded = used.filter((e) => e.slot === n);
-        const undoButton = latest?.slot === n && (
-          <button className="undo-set" onClick={undo}>Undo last set</button>
-        );
-        if (!ex) return <div key={n}><p>{row.name} was removed from Exercises.</p>{undoButton}</div>;
-        const index = row.targets.findIndex((t, i) => !recorded.some((e) => e.setIndex === i));
-        // Infer an unset load from earlier sets. Undoing a log then restores the original target.
-        const starter = index >= 0 && recorded.find((e) =>
-          e.kind === "working" && e.setIndex < index && e.role === row.targets[index].role
-        );
-        const inheritedLoad = isBodyweight(ex) ? starter?.addedPortionKg : starter?.weightKg;
-        const target = index >= 0 && {
-          ...row.targets[index],
-          load: row.targets[index].load ?? inheritedLoad ?? null,
-        };
+      {current && (() => {
+        const { row, ex, slot: n, recorded, index, target } = current;
+        if (!ex) return <p className="current-exercise" tabIndex={-1} ref={currentExerciseRef}>{row.name} was removed from Exercises.</p>;
         const swap = (id) => {
           const replacement = makeRow(row, id);
           change(n, {
@@ -2299,28 +2566,8 @@ function PlannedWorkout({
         };
         return (
           <div className="iline" key={n}>
-            <strong>{row.name}</strong>
-            <p>{row.reason}</p>
-            <div className="setlist">
-              {row.targets.map((t, i) => {
-                const actual = recorded.find((e) => e.setIndex === i);
-                const load = i === index ? target.load : t.load;
-                return (
-                  <span key={i}>
-                    {t.role ? t.role + " " : ""}
-                    {actual ? "✓ " : ""}
-                    {actual || load != null
-                      ? displayLoad(
-                          actual ? (isBodyweight(ex) ? actual.addedPortionKg : actual.weightKg) : load,
-                          unit,
-                        )
-                      : "?"}
-                    {unit} × {actual ? actual.durationSec || actual.reps : t.reps}
-                    {isTimed(ex) ? "s" : ""}
-                  </span>
-                );
-              })}
-            </div>
+            <strong className="current-exercise" tabIndex={-1} ref={currentExerciseRef}>{row.name}</strong>
+            <small>{recorded.filter((e) => e.kind === "working").length} of {row.targets.length} working sets logged</small>
             {row.skipped ? (
               <button onClick={() => change(n, { skipped: false })}>Resume exercise</button>
             ) : (
@@ -2336,6 +2583,7 @@ function PlannedWorkout({
                     unit,
                   ].join("/")}
                   {...{ target, ex, index, unit }}
+                  sessionControls={sessionControls}
                   previous={IronPlanner.lastComparableSet(entries, ex, row, session, index)}
                   revise={(load,reps)=>change(n,{
                     targets:row.targets.map((t,i)=>i===index?{...t,load,reps}:t),
@@ -2369,12 +2617,14 @@ function PlannedWorkout({
                     if (isTimed(ex)) entry.durationSec = reps;
                     if (!addEntry(entry)) return false;
                     setFeedback(ex.name + " set logged.");
+                    if (kind === "working" && row.targets.every((_, i) =>
+                      i === index || recorded.some((e) => e.setIndex === i)
+                    )) setFocusedSlot(null);
                     return true;
                   }}
                 />
               )
             )}
-            {undoButton}
             {index > 0 && !row.topBackoff && !row.skipped && recorded.some((e) => e.setIndex === 0) && (
               <button
                 onClick={() => {
@@ -2451,12 +2701,41 @@ function PlannedWorkout({
                 >
                   Add a working set
                 </button>
-                <button onClick={() => change(n, { skipped: true })}>Skip remaining sets</button>
+                <button onClick={() => {
+                  if (change(n, { skipped: true })) setFocusedSlot(null);
+                }}>Skip remaining sets</button>
               </details>
             )}
+            <details>
+              <summary>Exercise targets and logged sets</summary>
+              <p>{row.reason}</p>
+              <div className="setlist">
+                {row.targets.map((planned, i) => {
+                  const actual = recorded.find((e) => e.setIndex === i);
+                  const values = actual ? {
+                    load: isBodyweight(ex) ? actual.addedPortionKg : actual.weightKg,
+                    reps: actual.durationSec ?? actual.reps,
+                  } : i === index ? target : planned;
+                  return <span key={i}>{actual ? "✓ " : ""}{planned.role ? planned.role + " · " : ""}{setTargetText(values, ex, unit)}</span>;
+                })}
+              </div>
+            </details>
           </div>
         );
-      })}
+      })()}
+      {!canLog && sessionControls}
+      {!pending.length && <p>No working sets remaining.</p>}
+      <details>
+        <summary>Workout exercises</summary>
+        <div className="exercise-list">
+          {rows.map(({ row, slot, ex, target }) => (
+            <button key={slot} aria-current={current?.slot === slot ? "step" : undefined}
+              onClick={() => showExercise(slot)}>
+              {row.name}{!ex ? " · Removed" : row.skipped ? " · Skipped" : !target ? " · Complete" : ""}
+            </button>
+          ))}
+        </div>
+      </details>
       {saveTemplate && (
         <details>
           <summary>Routine changes</summary>
@@ -2508,7 +2787,14 @@ function NextSetting({ ex, row, unit, apply }) {
     </label>
   );
 }
-function SetInput({ target, previous, ex, index, unit, log, revise }) {
+function setTargetText(set, ex, unit) {
+  const reps = set.reps + (isTimed(ex) ? " s" : set.reps === 1 ? " rep" : " reps");
+  if (set.load == null) return (ex.gear?.assisted ? "Enter assistance" : "Enter load") + " · " + reps;
+  const suffix = ex.gear?.assisted ? " assistance" :
+    ex.loadType === "perSide" ? " per side" : isTimed(ex) || isBodyweight(ex) ? " added" : "";
+  return displayLoad(set.load, unit) + " " + unit + suffix + " × " + reps;
+}
+function SetInput({ target, previous, ex, index, unit, log, revise, sessionControls }) {
   const initialLoad = displayLoad(target.load, unit);
   const [w, setW] = useState(initialLoad),
     [r, setR] = useState(target.reps),
@@ -2517,8 +2803,6 @@ function SetInput({ target, previous, ex, index, unit, log, revise }) {
   const optional = isTimed(ex) || isBodyweight(ex);
   const loadLabel = ex.gear?.assisted ? "Assistance" : optional ? "Added load" :
     ex.loadType === "perSide" ? "Per side" : "Load";
-  const loadSuffix = ex.gear?.assisted ? " assistance" : optional ? " added" :
-    ex.loadType === "perSide" ? " per side" : "";
   const amount = w === initialLoad && target.load != null ? target.load : enteredKg(w, unit);
   const valid =
     Number.isFinite(Number(w)) &&
@@ -2526,21 +2810,16 @@ function SetInput({ target, previous, ex, index, unit, log, revise }) {
     Number.isInteger(+r) &&
     +r > 0;
   const changed = (w !== "" && Number(w) !== initialLoad) || +r !== target.reps;
-  const summary = (set) => {
-    const reps = set.reps + (isTimed(ex) ? " s" : set.reps === 1 ? " rep" : " reps");
-    if (set.load == null) return "Enter " + loadLabel.toLowerCase() + " · " + reps;
-    return displayLoad(set.load, unit) + " " + unit + loadSuffix + " × " + reps;
-  };
   return (
     <div className="quick-set">
       <dl className="quick-set-summary">
         <div>
-          <dt>Set {index + 1} target</dt>
-          <dd>{summary(target)}</dd>
+          <dt>Set {index + 1} target{target.role ? " · " + target.role : ""}</dt>
+          <dd>{setTargetText(target, ex, unit)}</dd>
         </div>
         <div>
           <dt>Last comparable set</dt>
-          <dd>{previous ? summary(previous) : "None logged yet"}</dd>
+          <dd>{previous ? setTargetText(previous, ex, unit) : "None logged yet"}</dd>
           {previous && <small>{previous.date}</small>}
         </div>
       </dl>
@@ -2563,6 +2842,7 @@ function SetInput({ target, previous, ex, index, unit, log, revise }) {
       >
         Log {kind === "working" ? "set " + (index + 1) : kind}
       </button>
+      {sessionControls}
       <details>
         <summary>Set options{kind !== "working" ? " · " + kind : ""}</summary>
         <div className="irow">
@@ -3871,14 +4151,153 @@ function NutritionTab({ bwEntries, unit, foodEntries, addFood, deleteFood, profi
 }
 
 // ================= EXERCISES TAB =================
-function ExercisesTab({ unit, exercises, entries, addExercise, updateExercise, deleteExercise }) {
+function MuscleTagSuggestions({ name, exercises, onUse }) {
+  const matches = useMemo(() => IronCoverage.suggestTags(
+    name, exercises, IronExerciseCatalogue, COVERAGE_MUSCLES,
+  ), [name, exercises]);
+  const [selectedKey, setSelectedKey] = useState("");
+  const [primary, setPrimary] = useState("");
+  const [applied, setApplied] = useState(false);
+  if (name.trim().length < 3) return null;
+  if (!matches.length) return <small className="iron tag-suggestions">No matching exercise. You can choose the tags below.</small>;
+  const selected = matches.find((match) => match.key === selectedKey) || matches[0];
+  const direct = selected.primary.includes(primary) ? primary : selected.primary.length === 1 ? selected.primary[0] : "";
+  const supporting = direct ? [...new Set([...selected.primary, ...selected.supporting])].filter((muscle) => muscle !== direct) : selected.supporting;
+  const hasSaved = matches.some((match) => match.id === undefined);
+  const hasCatalogue = matches.some((match) => match.id !== undefined);
+  return (
+    <details className="iron tag-suggestions">
+      <summary>Suggest muscle tags</summary>
+      <label>
+        Exercise match
+        <select aria-label="Exercise match" value={selected.key} onChange={(event) => {
+          setSelectedKey(event.target.value);
+          setPrimary("");
+          setApplied(false);
+        }}>
+          {hasSaved && <optgroup label="Your exercises">
+            {matches.filter((match) => match.id === undefined).map((match) => (
+              <option key={match.key} value={match.key}>{match.name} · {match.primary[0]}</option>
+            ))}
+          </optgroup>}
+          {hasCatalogue && <optgroup label="wger catalogue">
+            {matches.filter((match) => match.id !== undefined).map((match) => (
+              <option key={match.key} value={match.key}>{match.name}</option>
+            ))}
+          </optgroup>}
+        </select>
+      </label>
+      {selected.primary.length > 1 ? (
+        <label>
+          Primary muscle for this match
+          <select aria-label="Primary muscle for this match" value={direct} onChange={(event) => {
+            setPrimary(event.target.value);
+            setApplied(false);
+          }}>
+            <option value="">Choose the main muscle</option>
+            {selected.primary.map((muscle) => <option key={muscle}>{muscle}</option>)}
+          </select>
+        </label>
+      ) : <small>Primary: {direct}</small>}
+      <small>Supporting: {supporting.join(", ") || "None listed"}</small>
+      <button disabled={!direct} onClick={() => { onUse(direct, supporting); setApplied(true); }}>Use tags</button>
+      {applied && <small role="status">Tags filled in below.</small>}
+      {selected.id !== undefined && (
+        <small>Adapted from <a href={`https://wger.de/api/v2/exerciseinfo/${selected.id}/`} target="_blank" rel="noreferrer">wger</a>
+          {selected.credit ? " · " + selected.credit : " contributors"} ·{" "}
+          <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a>
+        </small>
+      )}
+    </details>
+  );
+}
+
+function SupportingMusclePicker({ primary, value, onChange }) {
+  return (
+    <details className="iron coverage-tags">
+      <summary>Supporting muscles</summary>
+      <small>Choose the muscles that assist during this exercise.</small>
+      <div className="choices">
+        {COVERAGE_MUSCLES.filter((muscle) => muscle !== primary).map((muscle) => (
+          <label className="tag-choice" key={muscle}>
+            <input type="checkbox" checked={value.includes(muscle)} onChange={(event) => onChange(
+              event.target.checked ? [...value, muscle] : value.filter((name) => name !== muscle)
+            )} />
+            {muscle}
+          </label>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function MuscleTagImport({ exercises, applyMuscleTags }) {
+  const [file, setFile] = useState(null);
+  const [message, setMessage] = useState("");
+  const preview = file && IronCoverage.previewTagImport(file, exercises, Object.keys(MUSCLE_TO_CATEGORY), COVERAGE_MUSCLES);
+  async function selectFile(event) {
+    const selected = event.target.files[0];
+    event.target.value = "";
+    if (!selected) return;
+    setFile(null);
+    setMessage("");
+    try {
+      const parsed = JSON.parse(await selected.text());
+      IronCoverage.previewTagImport(parsed, exercises, Object.keys(MUSCLE_TO_CATEGORY), COVERAGE_MUSCLES);
+      setFile(parsed);
+    } catch (error) {
+      setMessage(error instanceof SyntaxError ? "This file is not valid JSON." : error.message);
+    }
+  }
+  function apply() {
+    if (applyMuscleTags(preview.updates)) {
+      const count = preview.updates.size;
+      setMessage("Updated tags for " + count + (count === 1 ? " exercise." : " exercises."));
+      setFile(null);
+    }
+  }
+  return (
+    <details className="iron ibox">
+      <summary>Import muscle tags</summary>
+      <label>Choose a muscle tag JSON file<input type="file" accept=".json,application/json" onChange={selectFile} /></label>
+      {preview && (
+        <>
+          <p>{preview.updates.size} to update · {preview.alreadyApplied} already match · {preview.kept} existing edits kept · {preview.missing} exercises missing</p>
+          {preview.updates.size > 0 && (
+            <details>
+              <summary>Review proposed changes</summary>
+              {exercises.filter(({ id }) => preview.updates.has(id)).map((exercise) => {
+                const tags = preview.updates.get(exercise.id);
+                return (
+                  <p key={exercise.id}>
+                    <strong>{exercise.name}</strong> · {tags.muscle}
+                    {tags.secondaryMuscles.length ? " · Supporting: " + tags.secondaryMuscles.join(", ") : ""}
+                  </p>
+                );
+              })}
+            </details>
+          )}
+          <div className="irow workout-actions">
+            <button className="primary" disabled={!preview.updates.size} onClick={apply}>Apply muscle tags</button>
+            <button onClick={() => setFile(null)}>Cancel</button>
+          </div>
+        </>
+      )}
+      {message && <p role="status">{message}</p>}
+    </details>
+  );
+}
+
+function ExercisesTab({ unit, exercises, entries, addExercise, updateExercise, deleteExercise, applyMuscleTags }) {
   const [name, setName] = useState("");
   const [muscle, setMuscle] = useState("Chest");
   const [gear,setGear]=useState({}), [gearKey,setGearKey]=useState(0);
   const [loadType, setLoadType] = useState("total");
+  const [secondary, setSecondary] = useState([]);
   const [editingId, setEditingId] = useState(null);
   const [editName, setEditName] = useState("");
   const [editMuscle, setEditMuscle] = useState("Chest");
+  const [editSecondary, setEditSecondary] = useState([]);
   const [editGear,setEditGear]=useState({});
   const [editLoadType, setEditLoadType] = useState("total");
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
@@ -3897,31 +4316,55 @@ function ExercisesTab({ unit, exercises, entries, addExercise, updateExercise, d
 
   const handleAdd = () => {
     if (!name.trim() || !gear) return;
-    addExercise(name.trim(), muscle, loadType, {...gear,assisted:loadType==="total" && gear.assisted});
+    addExercise(name.trim(), muscle, loadType, {...gear,assisted:loadType==="total" && gear.assisted},
+      undefined, secondary.filter((tag) => tag !== muscle));
     setGear({});setGearKey(k=>k+1);
     setName("");
+    setSecondary([]);
   };
 
-  const startEdit = (ex) => { setEditingId(ex.id); setEditGear(ex.gear || {}); setEditName(ex.name); setEditMuscle(ex.muscle); setEditLoadType(LOAD_TYPES.includes(ex.loadType) ? ex.loadType : "total"); setConfirmDeleteId(null); };
+  const startEdit = (ex) => {
+    setEditingId(ex.id);
+    setEditGear(ex.gear || {});
+    setEditName(ex.name);
+    setEditMuscle(ex.muscle);
+    setEditSecondary(IronCoverage.supportingMuscles(ex));
+    setEditLoadType(LOAD_TYPES.includes(ex.loadType) ? ex.loadType : "total");
+    setConfirmDeleteId(null);
+  };
   const cancelEdit = () => setEditingId(null);
   const saveEdit = (id) => {
     if (!editName.trim() || !editGear) return;
-    updateExercise(id, { name: editName.trim(), muscle: editMuscle, loadType: editLoadType, gear: {...editGear,assisted:editLoadType==="total" && editGear.assisted} });
+    updateExercise(id, { name: editName.trim(), muscle: editMuscle, loadType: editLoadType,
+      secondaryMuscles: editSecondary.filter((tag) => tag !== editMuscle),
+      gear: {...editGear,assisted:editLoadType==="total" && editGear.assisted} });
     setEditingId(null);
+  };
+  const createVariant = (ex) => {
+    const name = ex.name + " (other machine)";
+    const secondaryMuscles = IronCoverage.supportingMuscles(ex);
+    const id = addExercise(name, ex.muscle, ex.loadType, {}, ex.familyId || ex.id, secondaryMuscles);
+    setSearch("");
+    startEdit({ ...ex, id, name, gear: {}, secondaryMuscles });
   };
 
   return (
     <div className="flex flex-col" style={{ gap: 18 }}>
+      <MuscleTagImport {...{ exercises, applyMuscleTags }} />
       <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.line}`, borderRadius: 10, padding: 16 }}>
         <div style={{ fontSize: 12, color: COLORS.textMuted, fontFamily: "'IBM Plex Mono', monospace", letterSpacing: 0.5, marginBottom: 12 }}>ADD EXERCISE</div>
         <div className="flex" style={{ gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Exercise name"
             style={{ flex: "2 1 180px", padding: "9px 10px", borderRadius: 7, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 13.5 }} />
-          <select value={muscle} onChange={(e) => setMuscle(e.target.value)}
+          <select aria-label="Primary muscle" value={muscle} onChange={(e) => setMuscle(e.target.value)}
             style={{ flex: "1 1 160px", padding: "9px 10px", borderRadius: 7, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 13 }}>
             {CATEGORIES.map((c) => (<optgroup key={c} label={c}>{MUSCLE_GROUPS[c].map((m) => <option key={m} value={m}>{m}</option>)}</optgroup>))}
           </select>
         </div>
+        <MuscleTagSuggestions key={name} {...{ name, exercises }} onUse={(primary, supporting) => {
+          setMuscle(primary);
+          setSecondary(supporting);
+        }} />
         <div className="flex items-center" style={{ gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
           <label style={{ fontSize: 11, color: COLORS.textMuted, whiteSpace: "nowrap" }}>Load Type</label>
           <div style={{ flex: "1 1 220px", maxWidth: 260 }}>
@@ -3934,6 +4377,7 @@ function ExercisesTab({ unit, exercises, entries, addExercise, updateExercise, d
             : loadType === "timed" ? "You'll log a duration instead of reps (e.g. a plank hold), with an optional added weight."
             : "You'll log the total combined weight (barbell, machine, etc.)."}
         </div>
+        <SupportingMusclePicker primary={muscle} value={secondary} onChange={setSecondary} />
         <details className="iron" style={{marginBottom:12}}><summary>Equipment settings</summary><Equipment key={gearKey+unit} gear={gear} unit={unit} loadType={loadType} onChange={setGear}/>{!gear && <small>Enter valid weights to add this exercise.</small>}</details>
         <button onClick={handleAdd} disabled={!name.trim() || !gear} className="flex items-center justify-center"
           style={{ gap: 5, width: "100%", padding: "9px 16px", borderRadius: 7, border: "none", background: name.trim() ? COLORS.text : COLORS.line, color: name.trim() ? COLORS.bg : COLORS.textFaint, fontWeight: 700, fontSize: 12.5, cursor: name.trim() ? "pointer" : "not-allowed" }}>
@@ -3977,11 +4421,12 @@ function ExercisesTab({ unit, exercises, entries, addExercise, updateExercise, d
                         <div className="flex" style={{ gap: 8, flexWrap: "wrap" }}>
                           <input value={editName} onChange={(e) => setEditName(e.target.value)}
                             style={{ flex: "2 1 140px", padding: "7px 9px", borderRadius: 6, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 13 }} />
-                          <select value={editMuscle} onChange={(e) => setEditMuscle(e.target.value)}
+                          <select aria-label={"Primary muscle for " + ex.name} value={editMuscle} onChange={(e) => setEditMuscle(e.target.value)}
                             style={{ flex: "1 1 140px", padding: "7px 9px", borderRadius: 6, border: `1px solid ${COLORS.line}`, background: COLORS.surfaceRaised, color: COLORS.text, fontSize: 12.5 }}>
                             {CATEGORIES.map((c) => (<optgroup key={c} label={c}>{MUSCLE_GROUPS[c].map((m) => <option key={m} value={m}>{m}</option>)}</optgroup>))}
                           </select>
                         </div>
+                        <SupportingMusclePicker primary={editMuscle} value={editSecondary} onChange={setEditSecondary} />
                         <div style={{ maxWidth: 260 }}>
                           <LoadTypePicker value={editLoadType} onChange={setEditLoadType} />
                           <Equipment key={ex.id+unit} gear={ex.gear} loadType={editLoadType} unit={unit} onChange={setEditGear}/>
@@ -3989,7 +4434,7 @@ function ExercisesTab({ unit, exercises, entries, addExercise, updateExercise, d
                         </div>
                         <div className="flex" style={{ gap: 8 }}>
                           <button disabled={!editGear} onClick={() => saveEdit(ex.id)} style={{ flex: 1, padding: "7px 0", borderRadius: 6, border: "none", background: COLORS.text, color: COLORS.bg, fontWeight: 700, fontSize: 12, cursor: "pointer" }}>Save</button>
-                          <button onClick={()=>{const id=addExercise(ex.name+" (other machine)",ex.muscle,ex.loadType,{},ex.familyId||ex.id);setSearch("");startEdit({...ex,id,name:ex.name+" (other machine)",gear:{}});}}>Add machine variant</button>
+                          <button onClick={() => createVariant(ex)}>Add machine variant</button>
                           <button onClick={cancelEdit} style={{ padding: "7px 14px", borderRadius: 6, border: `1px solid ${COLORS.line}`, background: "transparent", color: COLORS.textMuted, fontSize: 12, cursor: "pointer" }}>Cancel</button>
                         </div>
                       </div>
@@ -4017,7 +4462,7 @@ function ExercisesTab({ unit, exercises, entries, addExercise, updateExercise, d
                           {uses > 0 && <span style={{ fontSize: 10.5, color: COLORS.textFaint }}>{uses} logged</span>}
                         </div>
                         <div className="flex items-center" style={{ gap: 10 }}>
-                          <button onClick={() => startEdit(ex)} style={{ background: "none", border: "none", color: COLORS.textFaint, cursor: "pointer" }}><Pencil size={14} /></button>
+                          <button aria-label={"Edit " + ex.name} onClick={() => startEdit(ex)} style={{ background: "none", border: "none", color: COLORS.textFaint, cursor: "pointer" }}><Pencil size={14} /></button>
                           <button onClick={() => setConfirmDeleteId(ex.id)} style={{ background: "none", border: "none", color: COLORS.textFaint, cursor: "pointer" }}><Trash2 size={14} /></button>
                         </div>
                       </div>
@@ -4598,7 +5043,7 @@ function SettingsPanel({ exercises, entries, bwEntries, routines, foodEntries, o
       <div style={{ fontSize: 10.5, color: COLORS.textFaint, marginTop: 12 }}>
         All your data lives only on this device. Download a backup now and then, and after switching phones or clearing browser data — there's no cloud copy otherwise.
       </div>
-      <div style={{ fontSize: 10.5, color: COLORS.textFaint, marginTop: 8 }}>Build 5</div>
+      <div style={{ fontSize: 10.5, color: COLORS.textFaint, marginTop: 8 }}>Build 10</div>
     </div>
   );
 }

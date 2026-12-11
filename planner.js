@@ -40,7 +40,7 @@ const IronPlanner = (() => {
       (e) =>
         e.exerciseId === exerciseId &&
         e.date <= date &&
-        e.sessionId !== currentSession &&
+        (currentSession == null || e.sessionId !== currentSession) &&
         !["warm-up", "drop"].includes(e.kind),
     );
   }
@@ -50,7 +50,7 @@ const IronPlanner = (() => {
       if (
         (e.loadType && e.loadType !== ex.loadType) ||
         !(ex.loadType === "timed" ? e.durationSec > 0 : e.reps > 0) ||
-        (e.range && e.range !== cfg.minReps + "-" + cfg.maxReps) ||
+        (e.range && !cfg.anyRange && e.range !== cfg.minReps + "-" + cfg.maxReps) ||
         (e.role || null) !== (cfg.role || null)
       ) continue;
       const key = e.sessionId || e.date;
@@ -71,6 +71,38 @@ const IronPlanner = (() => {
       load: ex.loadType === "bodyweight" ? entry.addedPortionKg || 0 : entry.weightKg,
       reps: ex.loadType === "timed" ? entry.durationSec : entry.reps,
     };
+  }
+  function suggestManualSet(ex, entries, exMap, date) {
+    const timed = ex.loadType === "timed";
+    const bodyweight = ex.loadType === "bodyweight";
+    const loadOf = (entry) => bodyweight ? entry.addedPortionKg ?? 0 : entry.weightKg;
+    const history = historyFor(entries, ex.id, date).filter((entry) => {
+      const load = loadOf(entry);
+      return Number.isFinite(load) &&
+        (bodyweight || timed || ex.gear?.assisted ? load >= 0 : load > 0);
+    });
+    const config = { minReps: timed ? 20 : 8, maxReps: timed ? 30 : 12 };
+    const groups = comparableSessions(history, ex, config);
+    const [recent] = comparableSessions(history, ex, { anyRange: true });
+    const latest = recent?.[recent.length - 1];
+    if (latest && (latest.date === date || latest.date > (groups[0]?.[0].date || ""))) {
+      return {
+        load: loadOf(latest),
+        reps: timed ? latest.durationSec : latest.reps,
+        reason: latest.date === date ? "Repeat your last working set today." :
+          "Use your last working set as a starting point.",
+      };
+    }
+    // A manual day has no prescribed set count or effort rating. Use the last
+    // comparable session's count and confirm the ceiling before raising load.
+    const plan = prescribe(
+      { ...config, targetSets: Math.min(groups[0]?.length || 1, 100), confirmTwice: true },
+      ex, history, exMap, date, null, 7, false, null,
+    );
+    let reason = plan.reason;
+    if (plan.askLoad) reason = "Rep goal reached. Repeat this load or set up available weights in Exercises.";
+    if (timed && reason.startsWith("Duration goal reached")) reason = "Duration goal reached. Repeat or choose a new target.";
+    return { ...plan.targets[0], reason };
   }
   function prescribe(item, ex, entries, exMap, date, routineId, cadence, fullBreak, sessionId) {
     const cfg = settings(item);
@@ -313,5 +345,5 @@ const IronPlanner = (() => {
         ),
     };
   }
-  return { settings, nextLoad, plan, prescribe, lastComparableSet };
+  return { settings, nextLoad, plan, prescribe, lastComparableSet, suggestManualSet };
 })();
