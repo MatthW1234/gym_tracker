@@ -77,6 +77,13 @@
   .iron .choices label + label {border-top:1px solid var(--scrollbar-thumb)}
   .iron .choices input {flex:none;width:18px;height:18px;margin:0}
   .iron .routine-actions button {min-height:44px}
+  .iron .quick-set {display:grid;gap:8px;min-width:0}
+  .iron .quick-set-summary {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}
+  .iron .quick-set-summary > div {padding:8px;background:var(--app-bg);border-radius:7px}
+  .iron .quick-set-summary dt {font-size:12px;margin-bottom:4px}
+  .iron .quick-set-summary dd {margin:0;font-size:13px;font-weight:600}
+  .iron .quick-set input {font-size:16px}
+  .iron .log-set,.iron .undo-set {min-height:44px}
   .iron .iline {display:grid;gap:8px;border-top:1px solid var(--scrollbar-thumb);padding-block:12px 4px}
   .iron .irow,.iron .setlist {display:flex;align-items:end;flex-wrap:wrap;gap:7px}
   .iron .irow label {flex:1;min-width:58px}.iron .setlist span {font:12px 'IBM Plex Mono',monospace;padding:5px;background:var(--app-bg);border-radius:4px}
@@ -86,7 +93,7 @@
 <body>
 <div id="root"></div>
 
-<script src="planner.js?v=4"></script>
+<script src="planner.js?v=5"></script>
 <script src="vendor/react.production.min.js"></script>
 <script src="vendor/react-dom.production.min.js"></script>
 <script src="vendor/babel.min.js"></script>
@@ -1066,12 +1073,13 @@ function GymTracker() {
       return next;
     });
   }, []);
-  const addEntry = (entry) => {
-    const next = [...entries, entry];
+  function storeEntries(next) {
     if (!saveJSON("workout_entries", next)) return false;
     setEntries(next);
     return true;
-  };
+  }
+  const addEntry = (entry) => storeEntries([...entries, entry]);
+  const deleteEntry = (id) => storeEntries(entries.filter((entry) => entry.id !== id));
   function storeSessions(next) {
     if (!saveJSON("planned_sessions", next)) return false;
     setSessions(next);
@@ -1112,7 +1120,7 @@ function GymTracker() {
       return (
         <PlannedWorkout
           session={active}
-          {...{ entries, exercises, unit, addEntry, updateExercise, bwEntries, finish }}
+          {...{ entries, exercises, unit, addEntry, deleteEntry, updateExercise, bwEntries, finish }}
           saveSession={storeActive}
           saveTemplate={
             r
@@ -1232,7 +1240,6 @@ function GymTracker() {
   const updateEntry = useCallback((id, updates) => {
     setEntries((prev) => { const next = prev.map((e) => (e.id === id ? { ...e, ...updates } : e)); saveJSON("workout_entries", next); return next; });
   }, []);
-  const deleteEntry = useCallback((id) => { setEntries((prev) => { const next = prev.filter((e) => e.id !== id); saveJSON("workout_entries", next); return next; }); }, []);
   const addBw = useCallback((entry) => { setBwEntries((prev) => { const next = [...prev, entry].sort((a, b) => a.date.localeCompare(b.date)); saveJSON("bodyweight_entries", next); return next; }); }, []);
   const deleteBw = useCallback((id) => { setBwEntries((prev) => { const next = prev.filter((e) => e.id !== id); saveJSON("bodyweight_entries", next); return next; }); }, []);
   const saveRoutines = useCallback((next) => { if (!saveJSON("routines", next)) return false; setRoutines(next); return true; }, []);
@@ -2230,6 +2237,7 @@ function PlannedWorkout({
   exercises,
   unit,
   addEntry,
+  deleteEntry,
   updateExercise,
   bwEntries,
   finish,
@@ -2238,7 +2246,11 @@ function PlannedWorkout({
   saveTemplate,
 }) {
   const used = entries.filter((e) => e.sessionId === session.id);
+  const latest = used[used.length - 1];
   const [feedback, setFeedback] = useState("");
+  function undo() {
+    if (deleteEntry(latest.id)) setFeedback("Last set removed.");
+  }
   function change(n, patch) {
     saveSession({
       ...session,
@@ -2263,9 +2275,21 @@ function PlannedWorkout({
       )}
       {session.items.map((row, n) => {
         const ex = exercises.find((e) => e.id === row.exerciseId);
-        if (!ex) return <p key={n}>{row.name} was removed from Exercises.</p>;
         const recorded = used.filter((e) => e.slot === n);
+        const undoButton = latest?.slot === n && (
+          <button className="undo-set" onClick={undo}>Undo last set</button>
+        );
+        if (!ex) return <div key={n}><p>{row.name} was removed from Exercises.</p>{undoButton}</div>;
         const index = row.targets.findIndex((t, i) => !recorded.some((e) => e.setIndex === i));
+        // Infer an unset load from earlier sets. Undoing a log then restores the original target.
+        const starter = index >= 0 && recorded.find((e) =>
+          e.kind === "working" && e.setIndex < index && e.role === row.targets[index].role
+        );
+        const inheritedLoad = isBodyweight(ex) ? starter?.addedPortionKg : starter?.weightKg;
+        const target = index >= 0 && {
+          ...row.targets[index],
+          load: row.targets[index].load ?? inheritedLoad ?? null,
+        };
         const swap = (id) => {
           const replacement = makeRow(row, id);
           change(n, {
@@ -2277,26 +2301,17 @@ function PlannedWorkout({
           <div className="iline" key={n}>
             <strong>{row.name}</strong>
             <p>{row.reason}</p>
-            {row.sourceDate && (
-              <small>
-                Last comparable session · {row.sourceDate} ·{" "}
-                {row.sourceSets
-                  .map(
-                    (t) => displayLoad(t.load, unit) + unit + " × " + t.reps + (isTimed(ex) ? "s" : ""),
-                  )
-                  .join(", ")}
-              </small>
-            )}
             <div className="setlist">
               {row.targets.map((t, i) => {
                 const actual = recorded.find((e) => e.setIndex === i);
+                const load = i === index ? target.load : t.load;
                 return (
                   <span key={i}>
                     {t.role ? t.role + " " : ""}
                     {actual ? "✓ " : ""}
-                    {actual || t.load != null
+                    {actual || load != null
                       ? displayLoad(
-                          actual ? (isBodyweight(ex) ? actual.addedPortionKg : actual.weightKg) : t.load,
+                          actual ? (isBodyweight(ex) ? actual.addedPortionKg : actual.weightKg) : load,
                           unit,
                         )
                       : "?"}
@@ -2316,11 +2331,12 @@ function PlannedWorkout({
                     n,
                     row.exerciseId,
                     index,
-                    row.targets[index].load,
-                    row.targets[index].reps,
+                    target.load,
+                    target.reps,
                     unit,
                   ].join("/")}
-                  {...{ row, ex, index, unit }}
+                  {...{ target, ex, index, unit }}
+                  previous={IronPlanner.lastComparableSet(entries, ex, row, session, index)}
                   revise={(load,reps)=>change(n,{
                     targets:row.targets.map((t,i)=>i===index?{...t,load,reps}:t),
                     reason:"Target edited for this workout."
@@ -2344,33 +2360,21 @@ function PlannedWorkout({
                       rir: effort.startsWith("rir") ? Number(effort.slice(3)) : null,
                       role: row.targets[index].role,
                       limited: session.fullBreak || row.overdue,
-                      planned: row.targets[index],
+                      planned: target,
                       originalTarget: row.original[index],
                       trialLoad: row.targets[0]?.trialLoad,
                     };
                     if (isBodyweight(ex))
                       Object.assign(entry, { addedPortionKg: load, bodyweightPortionKg: bw });
                     if (isTimed(ex)) entry.durationSec = reps;
-                    if (addEntry(entry)) {
-                      setFeedback(ex.name + " set logged.");
-                      if (
-                        kind === "working" &&
-                        row.targets.some(
-                          (t, i) => i > index && t.load == null && t.role === row.targets[index].role,
-                        )
-                      )
-                        change(n, {
-                          targets: row.targets.map((t, i) =>
-                            i > index && t.load == null && t.role === row.targets[index].role
-                              ? { ...t, load }
-                              : t,
-                          ),
-                        });
-                    }
+                    if (!addEntry(entry)) return false;
+                    setFeedback(ex.name + " set logged.");
+                    return true;
                   }}
                 />
               )
             )}
+            {undoButton}
             {index > 0 && !row.topBackoff && !row.skipped && recorded.some((e) => e.setIndex === 0) && (
               <button
                 onClick={() => {
@@ -2504,67 +2508,87 @@ function NextSetting({ ex, row, unit, apply }) {
     </label>
   );
 }
-function SetInput({ row, ex, index, unit, log, revise }) {
-  const t = row.targets[index];
-  const [w, setW] = useState(displayLoad(t.load, unit)),
-    [r, setR] = useState(t.reps),
+function SetInput({ target, previous, ex, index, unit, log, revise }) {
+  const initialLoad = displayLoad(target.load, unit);
+  const [w, setW] = useState(initialLoad),
+    [r, setR] = useState(target.reps),
     [effort, setEffort] = useState(""),
     [kind, setKind] = useState("working");
   const optional = isTimed(ex) || isBodyweight(ex);
+  const loadLabel = ex.gear?.assisted ? "Assistance" : optional ? "Added load" :
+    ex.loadType === "perSide" ? "Per side" : "Load";
+  const loadSuffix = ex.gear?.assisted ? " assistance" : optional ? " added" :
+    ex.loadType === "perSide" ? " per side" : "";
+  const amount = w === initialLoad && target.load != null ? target.load : enteredKg(w, unit);
   const valid =
     Number.isFinite(Number(w)) &&
     (optional ? +w >= 0 : w !== "" && (ex.gear?.assisted ? +w >= 0 : +w > 0)) &&
     Number.isInteger(+r) &&
     +r > 0;
+  const changed = (w !== "" && Number(w) !== initialLoad) || +r !== target.reps;
+  const summary = (set) => {
+    const reps = set.reps + (isTimed(ex) ? " s" : set.reps === 1 ? " rep" : " reps");
+    if (set.load == null) return "Enter " + loadLabel.toLowerCase() + " · " + reps;
+    return displayLoad(set.load, unit) + " " + unit + loadSuffix + " × " + reps;
+  };
   return (
-    <div>
+    <div className="quick-set">
+      <dl className="quick-set-summary">
+        <div>
+          <dt>Set {index + 1} target</dt>
+          <dd>{summary(target)}</dd>
+        </div>
+        <div>
+          <dt>Last comparable set</dt>
+          <dd>{previous ? summary(previous) : "None logged yet"}</dd>
+          {previous && <small>{previous.date}</small>}
+        </div>
+      </dl>
       <div className="irow">
         <label>
-          {ex.gear?.assisted
-            ? "Assistance"
-            : optional
-              ? "Added load"
-              : ex.loadType === "perSide"
-                ? "Per side"
-                : "Load"}{" "}
-          ({unit})<input type="number" step="any" value={w} onChange={(e) => setW(e.target.value)} />
+          {loadLabel} ({unit})
+          <input type="number" step="any" inputMode="decimal" value={w} onChange={(e) => setW(e.target.value)} />
         </label>
         <label>
           {isTimed(ex) ? "Seconds" : "Reps"}
-          <input type="number" value={r} onChange={(e) => setR(e.target.value)} />
+          <input type="number" inputMode="numeric" value={r} onChange={(e) => setR(e.target.value)} />
         </label>
       </div>
-      <div className="irow">
-        <select aria-label="Effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
-          <option value="">Effort (optional)</option>
-          <option>easy</option>
-          <option>about right</option>
-          <option>maximal</option>
-          <optgroup label="Reps in reserve">
-            {[0, 1, 2, 3, 4].map((n) => (
-              <option key={n} value={"rir" + n}>
-                {n} RIR
-              </option>
+      <button
+        className="primary log-set"
+        disabled={!valid}
+        onClick={() => {
+          if (log(amount, +r, effort, kind)) setKind("working");
+        }}
+      >
+        Log {kind === "working" ? "set " + (index + 1) : kind}
+      </button>
+      <details>
+        <summary>Set options{kind !== "working" ? " · " + kind : ""}</summary>
+        <div className="irow">
+          <select aria-label="Effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
+            <option value="">Effort (optional)</option>
+            <option>easy</option>
+            <option>about right</option>
+            <option>maximal</option>
+            <optgroup label="Reps in reserve">
+              {[0, 1, 2, 3, 4].map((n) => (
+                <option key={n} value={"rir" + n}>
+                  {n} RIR
+                </option>
+              ))}
+            </optgroup>
+          </select>
+          <select aria-label="Set type" value={kind} onChange={(e) => setKind(e.target.value)}>
+            {["working", "warm-up", "drop"].map((s) => (
+              <option key={s}>{s}</option>
             ))}
-          </optgroup>
-        </select>
-        <select aria-label="Set type" value={kind} onChange={(e) => setKind(e.target.value)}>
-          {["working", "warm-up", "drop"].map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-        </select>
-        <button
-          disabled={!valid}
-          onClick={() => {
-            log(enteredKg(w, unit), +r, effort, kind);
-            setKind("working");
-          }}
-        >
-          Log {kind === "working" ? "set " + (index + 1) : kind}
-        </button>
-        {valid && kind==="working" && (Number(w)!==displayLoad(t.load,unit) || +r!==t.reps) &&
-          <button onClick={()=>revise(enteredKg(w,unit),+r)}>Use as target</button>}
-      </div>
+          </select>
+          {valid && kind === "working" && changed && (
+            <button onClick={() => revise(amount, +r)}>Use as target</button>
+          )}
+        </div>
+      </details>
     </div>
   );
 }
@@ -4574,7 +4598,7 @@ function SettingsPanel({ exercises, entries, bwEntries, routines, foodEntries, o
       <div style={{ fontSize: 10.5, color: COLORS.textFaint, marginTop: 12 }}>
         All your data lives only on this device. Download a backup now and then, and after switching phones or clearing browser data — there's no cloud copy otherwise.
       </div>
-      <div style={{ fontSize: 10.5, color: COLORS.textFaint, marginTop: 8 }}>Build 4</div>
+      <div style={{ fontSize: 10.5, color: COLORS.textFaint, marginTop: 8 }}>Build 5</div>
     </div>
   );
 }

@@ -44,19 +44,43 @@ const IronPlanner = (() => {
         !["warm-up", "drop"].includes(e.kind),
     );
   }
+  function comparableSessions(history, ex, cfg) {
+    const sessions = new Map();
+    for (const e of history) {
+      if (
+        (e.loadType && e.loadType !== ex.loadType) ||
+        !(ex.loadType === "timed" ? e.durationSec > 0 : e.reps > 0) ||
+        (e.range && e.range !== cfg.minReps + "-" + cfg.maxReps) ||
+        (e.role || null) !== (cfg.role || null)
+      ) continue;
+      const key = e.sessionId || e.date;
+      if (!sessions.has(key)) sessions.set(key, []);
+      sessions.get(key).push(e);
+    }
+    return [...sessions.values()].reverse().sort((a, b) => b[0].date.localeCompare(a[0].date));
+  }
+  function lastComparableSet(entries, ex, row, session, index) {
+    const role = row.targets[index].role;
+    const indexInRole = row.targets.slice(0, index).filter((target) => target.role === role).length;
+    const history = historyFor(entries, ex.id, session.date, session.id);
+    const [last] = comparableSessions(history, ex, { ...row, role });
+    if (!last) return null;
+    const entry = last[indexInRole] || last[last.length - 1];
+    return {
+      date: entry.date,
+      load: ex.loadType === "bodyweight" ? entry.addedPortionKg || 0 : entry.weightKg,
+      reps: ex.loadType === "timed" ? entry.durationSec : entry.reps,
+    };
+  }
   function prescribe(item, ex, entries, exMap, date, routineId, cadence, fullBreak, sessionId) {
     const cfg = settings(item);
     if (cfg.topBackoff && cfg.targetSets > 1) {
       const plans = ["top", "back-off"].map((role) => {
-        // Older unlabelled sets still count as exposure but cannot identify a top set.
-        const comparable = entries.map((e) =>
-          e.exerciseId === ex.id && e.role !== role ? { ...e, range: "other role" } : e,
-        );
         const sets = role === "top" ? 1 : cfg.targetSets - 1;
         const part = prescribe(
           { ...cfg, topBackoff: false, role, targetSets: sets },
           ex,
-          comparable,
+          entries,
           exMap,
           date,
           routineId,
@@ -89,21 +113,7 @@ const IronPlanner = (() => {
         (e) => e.date <= date && e.exerciseId !== ex.id && exMap[e.exerciseId]?.muscle === ex.muscle,
       ),
     );
-    const compatible = history.filter(
-      (e) =>
-        (!e.loadType || e.loadType === ex.loadType) &&
-        (timed ? e.durationSec > 0 : e.reps > 0) &&
-        (!e.range || e.range === cfg.minReps + "-" + cfg.maxReps) &&
-        (item.role || !e.role),
-    );
-    // Prefer matching prescriptions, falling back to unlabelled older logs.
-    const sessions = new Map();
-    for (const e of compatible) {
-      const key = e.sessionId || e.date;
-      if (!sessions.has(key)) sessions.set(key, []);
-      sessions.get(key).push(e);
-    }
-    const groups = [...sessions.values()].reverse().sort((a, b) => b[0].date.localeCompare(a[0].date));
+    const groups = comparableSessions(history, ex, cfg);
     const last = groups[0] || [];
     const count = fullBreak && cfg.targetSets > 1 ? cfg.targetSets - 1 : cfg.targetSets;
     const loadOf = (e) => (body ? e.addedPortionKg || 0 : e.weightKg);
@@ -303,5 +313,5 @@ const IronPlanner = (() => {
         ),
     };
   }
-  return { settings, nextLoad, plan, prescribe };
+  return { settings, nextLoad, plan, prescribe, lastComparableSet };
 })();
