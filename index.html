@@ -106,6 +106,17 @@
   .muscle-coverage table {width:100%;border-collapse:collapse;font-size:13px}
   .muscle-coverage th,.muscle-coverage td {text-align:left;padding:7px 4px;border-bottom:1px solid var(--scrollbar-thumb)}
   .muscle-coverage td small {display:block;font-size:11px}
+  .muscle-map {display:grid;gap:10px}
+  .muscle-map-views {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .muscle-map-views figure {margin:0;padding:8px 4px;text-align:center;background:var(--app-bg);border:1px solid var(--scrollbar-thumb);border-radius:10px}
+  .muscle-map-views svg {display:block;width:100%;max-width:185px;margin:auto}
+  .muscle-map-views figcaption {font-size:12px;font-weight:600}
+  .muscle-region {cursor:pointer;outline:none}
+  .muscle-region:is(:hover,:focus-visible,[aria-pressed="true"]) {stroke:#fffbe7;stroke-width:2.4;paint-order:stroke fill}
+  .muscle-map-legend {display:flex;flex-wrap:wrap;gap:6px 12px;list-style:none;padding:0;margin:0;font-size:11px}
+  .muscle-map-legend li {display:flex;align-items:center;gap:5px}
+  .muscle-map-legend span {width:13px;height:13px;border:1px solid #171a20;border-radius:3px}
+  .muscle-map-output {display:block;min-height:52px;padding:8px 10px;background:var(--app-bg);border:1px solid var(--scrollbar-thumb);border-radius:8px;font-size:13px}
   .coverage-tags .tag-choice {display:flex;align-items:center;min-height:36px}
   .iron.tag-suggestions {margin:4px 0 10px;min-width:0}
   .tag-suggestions select {min-height:44px;font-size:16px}
@@ -120,9 +131,9 @@
 <body>
 <div id="root"></div>
 
-<script src="planner.js?v=10"></script>
-<script src="coverage.js?v=10"></script>
-<script src="exercise-catalogue.js?v=10"></script>
+<script src="planner.js?v=11"></script>
+<script src="coverage.js?v=11"></script>
+<script src="exercise-catalogue.js?v=11"></script>
 <script src="vendor/react.production.min.js"></script>
 <script src="vendor/react-dom.production.min.js"></script>
 <script src="vendor/babel.min.js"></script>
@@ -1694,6 +1705,100 @@ function WorkoutChoice({ date, choice, routines, start, startCustom, openRoutine
   );
 }
 
+// Each region traces the left half of the figure and is mirrored at its centre.
+const MUSCLE_BODY_OUTLINE = "M60 5 C49 5 43 13 44 26 L47 38 51 44 50 51 36 56 C25 59 20 66 19 79 L15 105 11 117 8 137 5 150 6 160 10 164 15 161 19 154 20 142 25 129 30 111 36 94 C40 107 41 121 38 135 C33 150 34 164 37 180 L41 204 C38 214 40 228 43 242 L46 258 42 266 Q41 271 47 272 L55 272 58 267 57 251 57 229 56 208 58 185 59 163 Q60 157 61 163 L62 185 64 208 63 229 63 251 62 267 65 272 73 272 Q79 271 78 266 L74 258 77 242 C80 228 82 214 79 204 L83 180 C86 164 87 150 82 135 C79 121 80 107 84 94 L90 111 95 129 100 142 101 154 105 161 110 164 114 160 115 150 112 137 109 117 105 105 101 79 C100 66 95 59 84 56 L70 51 69 44 73 38 76 26 C77 13 71 5 60 5 Z";
+const MUSCLE_MAP_REGIONS = {
+  Front: [
+    ["Shoulders", "M35 57 C26 59 21 66 20 78 L30 86 Q36 78 39 70 Z"],
+    ["Chest", "M39 68 Q47 64 60 68 L60 89 Q48 93 35 85 Z"],
+    ["Biceps", "M21 81 L29 88 35 90 Q32 101 27 110 L18 106 Z"],
+    ["Obliques", "M36 88 Q42 93 48 93 L48 130 40 137 Q43 116 36 88 Z"],
+    ["Abs", "M48 93 Q53 95 60 92 L60 146 48 131 Z"],
+    ["Quads", "M40 137 L50 143 Q49 153 48 160 Q45 172 51 193 L46 205 Q40 198 38 178 Q34 155 40 137 Z"],
+    ["Adductors", "M50 143 L60 151 Q58 174 56 190 L51 193 Q45 173 48 160 Z"],
+  ],
+  Back: [
+    ["Shoulders", "M35 57 C26 59 21 65 20 78 L30 85 Q37 78 41 68 Z"],
+    ["Traps", "M50 51 L60 55 60 100 Q50 91 41 69 L35 57 Z"],
+    ["Triceps", "M20 81 L29 87 35 88 Q31 103 26 111 L17 106 Z"],
+    ["Back", "M39 72 Q48 91 60 102 L60 135 43 132 Q42 109 35 88 Z"],
+    ["Glutes", "M43 133 Q51 137 60 136 L60 154 Q49 168 37 156 Q36 145 43 133 Z"],
+    ["Hamstrings", "M37 159 Q48 168 59 157 L56 190 Q55 201 49 207 Q42 202 40 185 Z"],
+    ["Calves", "M45 209 L51 209 Q58 218 55 239 L50 255 Q43 244 42 225 Q41 216 45 209 Z"],
+  ],
+};
+const MUSCLE_MAP_COLOURS = [
+  { minimum: 1, colour: "#ffdf9a", label: "1–3 direct" },
+  { minimum: 4, colour: "#f9ab57", label: "4–7 direct" },
+  { minimum: 8, colour: "#ed704e", label: "8–11 direct" },
+  { minimum: 12, colour: "#b93b44", label: "12+ direct" },
+];
+const MUSCLE_MAP_INACTIVE = "#717782";
+const MUSCLE_MAP_HATCH = "repeating-linear-gradient(135deg,#717782 0 3px,#a9dcff 3px 5px)";
+
+function MuscleMap({ muscles }) {
+  const [selected, setSelected] = useState(null);
+  const mapId = React.useId();
+  const rows = new Map(muscles.map((row) => [row.muscle, row]));
+  const selectedRow = rows.get(selected);
+  return (
+    <div className="muscle-map" data-no-tab-swipe>
+      <output className="muscle-map-output" aria-live="polite">
+        {selectedRow ? (
+          <><strong>{selectedRow.muscle}</strong><br />{selectedRow.directSets} direct · {selectedRow.supportingSets} supporting</>
+        ) : "Tap a muscle group to see its set counts."}
+      </output>
+      <div className="muscle-map-views">
+        {Object.entries(MUSCLE_MAP_REGIONS).map(([view, regions]) => {
+          const patternId = mapId + "-" + view;
+          return (
+            <figure key={view}>
+              <svg viewBox="0 0 120 277" role="group" aria-label={view + " muscle map"}>
+                <defs>
+                  <pattern id={patternId} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <rect width="5" height="5" fill={MUSCLE_MAP_INACTIVE} />
+                    <path d="M0 0 V5" stroke="#a9dcff" strokeWidth="2.7" />
+                  </pattern>
+                </defs>
+                <path d={MUSCLE_BODY_OUTLINE} fill="#535963" stroke="#171a20" strokeWidth="1.5" aria-hidden="true" />
+                {regions.map(([muscle, path]) => {
+                  const { directSets, supportingSets } = rows.get(muscle);
+                  const inactiveFill = supportingSets ? "url(#" + patternId + ")" : MUSCLE_MAP_INACTIVE;
+                  const fill = MUSCLE_MAP_COLOURS.reduce((colour, band) =>
+                    directSets >= band.minimum ? band.colour : colour, inactiveFill);
+                  const choose = () => setSelected(muscle);
+                  const label = muscle + " · " + directSets + " direct · " + supportingSets + " supporting";
+                  return (
+                    <g key={muscle} className="muscle-region" role="button" tabIndex="0"
+                      aria-label={label} aria-pressed={selected === muscle} fill={fill} stroke="#171a20" strokeWidth="1.3"
+                      onClick={choose} onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          choose();
+                        }
+                      }}>
+                      <path d={path} />
+                      <path d={path} transform="translate(120 0) scale(-1 1)" />
+                    </g>
+                  );
+                })}
+              </svg>
+              <figcaption>{view}</figcaption>
+            </figure>
+          );
+        })}
+      </div>
+      <ul className="muscle-map-legend" aria-label="Muscle map legend">
+        <li><span style={{ background: MUSCLE_MAP_INACTIVE }} />No sets logged</li>
+        <li><span style={{ background: MUSCLE_MAP_HATCH }} />Supporting only</li>
+        {MUSCLE_MAP_COLOURS.map(({ colour, label }) => (
+          <li key={label}><span style={{ background: colour }} />{label}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function MuscleCoverage({ entries, exercises, sessions, date }) {
   const [period, setPeriod] = useState("day");
   const [expanded, setExpanded] = useState(false);
@@ -1716,6 +1821,7 @@ function MuscleCoverage({ entries, exercises, sessions, date }) {
           {period === "week" && <small>{start} to {date} · inclusive</small>}
           <p><strong>{result.total}</strong> working {result.total === 1 ? "set" : "sets"}</p>
           <small>Saved routines {result.sources.saved} · Custom workouts {result.sources.custom} · Manual logs {result.sources.manual}</small>
+          <MuscleMap muscles={result.muscles} />
           {trained.length > 0 && (
             <table aria-label="Sets by muscle group">
               <thead><tr><th scope="col">Muscle</th><th scope="col">Direct</th><th scope="col">Supporting</th></tr></thead>
@@ -5043,7 +5149,7 @@ function SettingsPanel({ exercises, entries, bwEntries, routines, foodEntries, o
       <div style={{ fontSize: 10.5, color: COLORS.textFaint, marginTop: 12 }}>
         All your data lives only on this device. Download a backup now and then, and after switching phones or clearing browser data — there's no cloud copy otherwise.
       </div>
-      <div style={{ fontSize: 10.5, color: COLORS.textFaint, marginTop: 8 }}>Build 10</div>
+      <div style={{ fontSize: 10.5, color: COLORS.textFaint, marginTop: 8 }}>Build 11</div>
     </div>
   );
 }

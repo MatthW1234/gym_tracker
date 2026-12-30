@@ -1,6 +1,6 @@
-const CACHE = "iron-log-v10";
+const CACHE = "iron-log-v11";
 const ASSETS = [
-  "./index.html", "./planner.js?v=10", "./coverage.js?v=10", "./exercise-catalogue.js?v=10",
+  "./index.html", "./planner.js?v=11", "./coverage.js?v=11", "./exercise-catalogue.js?v=11",
   "./manifest.json", "./icon-192.png", "./icon-512.png",
   "./vendor/react.production.min.js",
   "./vendor/react-dom.production.min.js",
